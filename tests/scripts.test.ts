@@ -7,8 +7,8 @@
  * bound to an ephemeral port (AGENT_OFFICE_PORT).
  */
 
-import { spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,6 +22,17 @@ const START = join(SCRIPTS, 'start-office.sh')
 const STOP = join(SCRIPTS, 'stop-office.sh')
 const NOTIFY = join(SCRIPTS, 'notify.sh')
 const CHAT_POST = join(SCRIPTS, 'chat-post.py')
+
+function commandPath(name: 'bash' | 'python3'): string | null {
+  try {
+    return execFileSync('/bin/sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).trim() || null
+  } catch {
+    return null
+  }
+}
+
+const BASH_PATH = commandPath('bash')
+const PYTHON3_PATH = commandPath('python3')
 
 const LOG_ARGS = `python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$@"`
 
@@ -525,9 +536,9 @@ const NASTY = [
   'line one\nline two',
 ]
 
-function runNotify(bin: string, title: string, msg: string) {
+function runNotify(bin: string, title: string, msg: string, path = `${bin}:${process.env.PATH}`) {
   const log = join(bin, 'calls.jsonl')
-  const proc = run('bash', [NOTIFY, title, msg], { ...process.env, PATH: `${bin}:${process.env.PATH}`, NOTIFY_LOG: log }, false)
+  const proc = run(BASH_PATH || '/bin/sh', [NOTIFY, title, msg], { ...process.env, PATH: path, NOTIFY_LOG: log }, false)
   return proc.exited.then(code => ({
     code,
     calls: existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l) as string[]) : [],
@@ -548,18 +559,26 @@ describe('notify.sh', () => {
     }
   })
 
-  it.skipIf(process.platform === 'darwin')('falls back to notify-send on Linux and keeps a leading dash from becoming an option', async () => {
-    const bin = join(tempDir('agent-office-notify-'), 'bin')
-    fakeBin(bin, 'notify-send', `${LOG_ARGS} >> "$NOTIFY_LOG"`)
-    const { code, calls } = await runNotify(bin, 'Agent Failed', '-u critical Debugger failed')
-    expect(code).toBe(0)
-    expect(calls).toEqual([['Agent Failed', ' -u critical Debugger failed']])
-  })
+  const notifySendSkipReason = !BASH_PATH ? 'bash is not available on PATH'
+    : !PYTHON3_PATH ? 'python3 is not available on PATH'
+      : null
+  it.skipIf(process.platform === 'darwin' || Boolean(notifySendSkipReason))(
+    `falls back to notify-send on Linux and keeps a leading dash from becoming an option${notifySendSkipReason ? ` (skipped: ${notifySendSkipReason})` : ''}`,
+    async () => {
+      const bin = join(tempDir('agent-office-notify-'), 'bin')
+      fakeBin(bin, 'notify-send', `${LOG_ARGS} >> "$NOTIFY_LOG"`)
+      symlinkSync(BASH_PATH!, join(bin, 'bash'))
+      symlinkSync(PYTHON3_PATH!, join(bin, 'python3'))
+      const { code, calls } = await runNotify(bin, 'Agent Failed', '-u critical Debugger failed', bin)
+      expect(code).toBe(0)
+      expect(calls).toEqual([['Agent Failed', ' -u critical Debugger failed']])
+    },
+  )
 
   it('exits 0 when no notifier is installed', async () => {
     const bin = join(tempDir('agent-office-notify-'), 'bin')
     mkdirSync(bin)
-    const { code, calls } = await runNotify(bin, 'Office Chat', NASTY[0])
+    const { code, calls } = await runNotify(bin, 'Office Chat', NASTY[0], bin)
     expect(code).toBe(0)
     expect(calls).toEqual([])
   })
