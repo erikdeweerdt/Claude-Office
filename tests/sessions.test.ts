@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
+import { listen, loadOffice, officeProtocols, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
 
 // Two terminals: the fields the tracker puts on every event of each
 const ALPHA = {
@@ -29,6 +29,17 @@ const BETA = {
 }
 
 const gp = (id: string, task: string) => ({ id, name: 'Agent', role: 'general-purpose', task, agentType: 'general-purpose', background: true })
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+async function waitForEvent(messages: any[], after: number, type: string) {
+  const until = Date.now() + 3000
+  while (Date.now() < until) {
+    const event = messages.slice(after).find(message => message.type === type)
+    if (event) return event
+    await sleep(25)
+  }
+  throw new Error(`timed out waiting for ${type}`)
+}
 
 describe('session_started (SessionStart)', () => {
   let office: Office
@@ -493,5 +504,77 @@ describe('WebSocket snapshot', () => {
       expect.objectContaining({ id: ALPHA.sessionId, project: 'alpha', source: 'startup', state: 'active', agentIds: ['agent-a1'], agentCount: 1 }),
       expect.objectContaining({ id: BETA.sessionId, project: 'beta', source: 'implicit', state: 'active', agentCount: 0, lastStatus: 'reading App.tsx' }),
     ])
+  })
+})
+
+describe('session titles', () => {
+  let office: Office
+  let ws: WebSocket
+  const messages: any[] = []
+
+  beforeAll(async () => {
+    office = await loadOffice()
+    const port = await listen(office.server.httpServer)
+    ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, officeProtocols(office.server))
+    ws.on('message', raw => messages.push(JSON.parse(raw.toString())))
+    await new Promise<void>((resolve, reject) => {
+      ws.once('open', resolve)
+      ws.once('error', reject)
+    })
+    await waitForEvent(messages, 0, 'snapshot')
+  })
+
+  afterAll(async () => {
+    ws.terminate()
+    await new Promise<void>(resolve => office.server.wss.close(() => resolve()))
+    await new Promise<void>(resolve => office.server.httpServer.close(() => resolve()))
+    removeOffice(office)
+  })
+
+  it('updates a title on later events, announces changes once, and titles implicit sessions', async () => {
+    const sessionId = 'devin:title-session'
+    let after = messages.length
+    await postEvent(office.server, {
+      type: 'session_started', sessionId, client: 'devin', project: 'project',
+      cwd: '/tmp/project', title: 'Initial title', source: 'startup',
+    })
+    await waitForEvent(messages, after, 'session_started')
+
+    after = messages.length
+    await postEvent(office.server, {
+      type: 'agent_working', sessionId, client: 'devin', project: 'project',
+      cwd: '/tmp/project', title: 'Updated title', status: 'reading note.txt',
+    })
+    const updated = await waitForEvent(messages, after, 'session_registry')
+    expect(updated).toMatchObject({ sessionId, client: 'devin', title: 'Updated title', project: 'project' })
+    expect(office.server.sessions.get(sessionId)?.title).toBe('Updated title')
+
+    after = messages.length
+    await postEvent(office.server, {
+      type: 'agent_working', sessionId, client: 'devin', project: 'project',
+      cwd: '/tmp/project', title: 'Updated title', status: 'reading note.txt',
+    })
+    await waitForEvent(messages, after, 'agent_working')
+    await sleep(50)
+    expect(messages.slice(after).some(message => message.type === 'session_registry')).toBe(false)
+
+    after = messages.length
+    await postEvent(office.server, {
+      type: 'session_started', sessionId, client: 'devin', project: 'project',
+      cwd: '/tmp/project', title: 'Resumed title', source: 'resume',
+    })
+    const resumed = await waitForEvent(messages, after, 'session_started')
+    await sleep(50)
+    expect(resumed.title).toBe('Resumed title')
+    expect(messages.slice(after).filter(message => ['session_started', 'session_registry'].includes(message.type))).toHaveLength(1)
+
+    after = messages.length
+    await postEvent(office.server, {
+      type: 'agent_working', sessionId: 'devin:implicit-title', client: 'devin',
+      project: 'project', cwd: '/tmp/project', title: 'Implicit title', status: 'reading note.txt',
+    })
+    const implicit = await waitForEvent(messages, after, 'session_started')
+    expect(implicit).toMatchObject({ sessionId: 'devin:implicit-title', title: 'Implicit title' })
+    expect(office.server.sessions.get('devin:implicit-title')?.title).toBe('Implicit title')
   })
 })

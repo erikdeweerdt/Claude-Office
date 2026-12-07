@@ -1178,7 +1178,7 @@ function touchSession(body, now = Date.now()) {
   if (!id) return null
   let session = sessions.get(id)
   if (!session) {
-    session = createSession({ id, project: body.project, cwd: body.cwd, source: 'implicit', transcriptPath: body.transcriptPath, client: body.client, now })
+    session = createSession({ id, project: body.project, cwd: body.cwd, source: 'implicit', title: body.title, transcriptPath: body.transcriptPath, client: body.client, now })
     saveAgents()
     broadcast(sessionEvent(session))
     return session
@@ -1192,6 +1192,14 @@ function touchSession(body, now = Date.now()) {
   if (!session.cwd && body.cwd) session.cwd = body.cwd
   if (!session.client && body.client) session.client = body.client
   if (body.transcriptPath && session.transcriptPath !== body.transcriptPath) session.transcriptPath = body.transcriptPath
+  if (body.title && body.title !== session.title) {
+    session.title = body.title
+    saveAgents()
+    if (body.type !== 'session_started') {
+      // This full record is what the pill reads; the office floor ignores it.
+      broadcast(sessionEvent(session, 'session_registry'))
+    }
+  }
   return session
 }
 

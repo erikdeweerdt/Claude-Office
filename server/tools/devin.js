@@ -81,7 +81,7 @@ export function translate(p, event) {
     const sid = short(p.session_id)
     if (!sid) return []
     const name = event || p.hook_event_name
-    const base = sessionBase(id, sid, p.cwd)
+    const base = { ...sessionBase(id, sid, p.cwd), title: short(p.title, 120) || sid }
     const tool = short(p.tool_name, 80) || ''
     const input = p.tool_input && typeof p.tool_input === 'object' ? p.tool_input : {}
     const callKey = typeof p.tool_use_id === 'string' && p.tool_use_id

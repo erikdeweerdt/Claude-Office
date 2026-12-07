@@ -37,6 +37,32 @@ describe('translateFor', () => {
 describe('devin', () => {
   const SID = 'devin:quiet-meadow'
 
+  it('carries a title on every event, falling back to and clamping the native session id', () => {
+    const title = 'Neutral session title'
+    const cases: [string, object][] = [
+      ['SessionStart', {}],
+      ['SessionEnd', {}],
+      ['UserPromptSubmit', { prompt: 'Neutral prompt' }],
+      ['PreToolUse', { tool_name: 'read', tool_input: { file_path: 'note.txt' } }],
+      ['PostToolUse', { tool_name: 'read', tool_response: { success: true, output: 'done' } }],
+      ['ContextInput', { text: '<subagent_completion_notification>\n[Background subagent with agent_id=worker-18 completed]\n\nNeutral report\n</subagent_completion_notification>' }],
+      ['PermissionRequest', { tool_name: 'read', tool_input: { file_path: 'note.txt' } }],
+      ['Stop', { last_assistant_message: 'Neutral reply' }],
+      ['PreCompact', { trigger: 'auto' }],
+      ['PostCompact', { trigger: 'auto' }],
+    ]
+    for (const [event, fields] of cases) {
+      const events = translateFor('devin', { session_id: 'quiet-meadow', title, ...fields }, event) as any[]
+      expect(events.length, event).toBeGreaterThan(0)
+      for (const translated of events) expect(translated.title, event).toBe(title)
+    }
+
+    const [fallback] = translateFor('devin', { session_id: 'quiet-meadow' }, 'SessionStart') as any[]
+    expect(fallback.title).toBe('quiet-meadow')
+    const [clamped] = translateFor('devin', { session_id: 'quiet-meadow', title: 'x'.repeat(200) }, 'SessionStart') as any[]
+    expect(clamped.title).toBe('x'.repeat(120))
+  })
+
   it('starts and ends a session with the project supplied by the relay', () => {
     expect(run('devin', 'session-start')[0]).toMatchObject({
       type: 'session_started',
