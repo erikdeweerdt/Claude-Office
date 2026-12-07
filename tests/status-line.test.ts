@@ -191,7 +191,7 @@ describe('status-line.sh: statusLine', () => {
     expect(req.body).toEqual(EXPECTED_EVENT)
   })
 
-  it('AGENT_OFFICE_STATUS_URL wins over AGENT_OFFICE_PORT', async () => {
+  it('accepts a loopback AGENT_OFFICE_STATUS_URL over AGENT_OFFICE_PORT', async () => {
     const closedPort = new URL(closedUrl).port
     run(STATUS_JSON, officeHome(), { env: { AGENT_OFFICE_PORT: closedPort } })
     const [req] = await posted()
@@ -199,9 +199,20 @@ describe('status-line.sh: statusLine', () => {
     expect(req.body.type).toBe('session_status')
   })
 
+  it('ignores non-loopback status URLs and posts to the loopback port instead', async () => {
+    const port = new URL(serverUrl).port
+    for (const url of ['http://203.0.113.5:3334/event', 'https://example.com/event']) {
+      const before = captured.length
+      run(STATUS_JSON, officeHome(), { env: { AGENT_OFFICE_STATUS_URL: url, AGENT_OFFICE_PORT: port } })
+      await posted(before + 1)
+      expect(captured[before].url).toBe('/status')
+      expect(captured[before].body).toEqual(EXPECTED_EVENT)
+    }
+  })
+
   it('defaults to 127.0.0.1:3334/status (never `localhost`, which may resolve to [::1])', () => {
     const source = readFileSync(SCRIPT, 'utf8')
-    expect(source).toContain('SERVER_URL="${AGENT_OFFICE_STATUS_URL:-http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/status}"')
+    expect(source).toContain('SERVER_URL="http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/status"')
   })
 
   it('handles the early-session shape: null used_percentage, no rate_limits, no cost yet, no effort', async () => {
