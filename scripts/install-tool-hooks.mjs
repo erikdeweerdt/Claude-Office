@@ -173,7 +173,7 @@ function addJson(tool, cfg, hooksDir) {
     const handler = tool === 'gemini'
       ? { name: 'claude-office', type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S * 1000 }
       : tool === 'devin'
-        ? { type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S }
+        ? { type: 'command', command: `${relayCommand(hooksDir, tool)} || true`, timeout: TIMEOUT_S }
         // Why async: the relay never decides anything, so Codex need not wait for it
         : { type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S, async: true }
     const group = tool === 'devin' ? { matcher: '', hooks: [handler] } : { hooks: [handler] }

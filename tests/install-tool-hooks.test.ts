@@ -162,7 +162,7 @@ describe('JSON configs keep what is not ours', () => {
       expect(officeGroup.hooks).toHaveLength(1)
       expect(officeHooks[0]).toMatchObject({
         type: 'command',
-        command: `python3 -I "${HOOKS_DIR}/office-relay.py" devin`,
+        command: `python3 -I "${HOOKS_DIR}/office-relay.py" devin || true`,
         timeout: 2,
       })
       expect(officeHooks[0].async).toBeUndefined()
@@ -174,6 +174,29 @@ describe('JSON configs keep what is not ours', () => {
     expect(read(`${file}.claude-office.bak`)).toBe(original)
     uninstall('devin', { home })
     expect(read(file)).toBe(original)
+  })
+
+  it('guards a previously installed Devin command on re-install', () => {
+    const file = targetFile('devin', home)
+    write(file, JSON.stringify({
+      hooks: {
+        PreToolUse: [{
+          matcher: '',
+          hooks: [{
+            type: 'command',
+            command: `python3 -I "${HOOKS_DIR}/office-relay.py" devin`,
+            timeout: 2,
+          }],
+        }],
+      },
+    }))
+    install('devin', opts())
+    const cfg = JSON.parse(read(file))
+    expect(cfg.hooks.PreToolUse[0].hooks).toEqual([{
+      type: 'command',
+      command: `python3 -I "${HOOKS_DIR}/office-relay.py" devin || true`,
+      timeout: 2,
+    }])
   })
 
   it('targets Devin config in APPDATA on Windows', () => {
