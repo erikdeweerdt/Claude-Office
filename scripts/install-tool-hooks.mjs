@@ -101,6 +101,24 @@ function readText(file) {
   return existsSync(file) ? readFileSync(file, 'utf8') : null
 }
 
+function readBackup(file) {
+  try {
+    if (lstatSync(file).isSymbolicLink()) return null
+  } catch (e) {
+    if (e.code === 'ENOENT') return null
+    throw e
+  }
+  return readText(file)
+}
+
+function removeBackup(file) {
+  try {
+    if (!lstatSync(file).isSymbolicLink()) unlinkSync(file)
+  } catch (e) {
+    if (e.code !== 'ENOENT') throw e
+  }
+}
+
 /**
  * Write via a temp file and rename (a half-written config would break the tool),
  * keeping the file's permissions.
@@ -109,17 +127,20 @@ function readText(file) {
 function writeAtomic(file, text) {
   mkdirSync(dirname(file), { recursive: true })
   const mode = existsSync(file) ? statSync(file).mode & 0o777 : null
-  const tmp = `${file}.claude-office.tmp`
-  writeFileSync(tmp, text, { mode: 0o600 })
+  const tmp = `${file}.claude-office.${process.pid}.tmp`
+  assertNotSymlink(tmp)
+  writeFileSync(tmp, text, { flag: 'wx', mode: 0o600 })
   if (mode !== null) chmodSync(tmp, mode)
   renameSync(tmp, file)
 }
 
 /** Keep the original bytes once, before our first change to an existing file; private, since it may hold a key. */
 function backupOnce(file, original) {
-  if (original === null || existsSync(file + BACKUP_SUFFIX)) return
-  writeFileSync(file + BACKUP_SUFFIX, original, { mode: 0o600 })
-  chmodSync(file + BACKUP_SUFFIX, 0o600)
+  const backup = file + BACKUP_SUFFIX
+  assertNotSymlink(backup)
+  if (original === null || existsSync(backup)) return
+  writeFileSync(backup, original, { mode: 0o600 })
+  chmodSync(backup, 0o600)
 }
 
 function relayCommand(hooksDir, tool, event) {
@@ -143,8 +164,22 @@ function stripJson(tool, cfg) {
   if (!out.hooks || typeof out.hooks !== 'object') return out
   for (const [event, groups] of Object.entries(out.hooks)) {
     if (!Array.isArray(groups)) continue
-    const kept = groups.filter(g => !(Array.isArray(g?.hooks) && g.hooks.some(isOurs)))
-    if (kept.length === groups.length) continue
+    const kept = []
+    let changed = false
+    for (const group of groups) {
+      if (!Array.isArray(group?.hooks)) {
+        kept.push(group)
+        continue
+      }
+      const hooks = group.hooks.filter(h => !isOurs(h))
+      if (hooks.length === group.hooks.length) {
+        kept.push(group)
+        continue
+      }
+      changed = true
+      if (hooks.length) kept.push({ ...group, hooks })
+    }
+    if (!changed) continue
     if (kept.length) out.hooks[event] = kept
     else delete out.hooks[event]
   }
@@ -192,12 +227,16 @@ function installJson(tool, file, hooksDir) {
 }
 
 function uninstallJson(tool, file) {
+  const backupFile = file + BACKUP_SUFFIX
   const current = readText(file)
   if (current === null) return []
   const cfg = parseJson(current, file)
   const stripped = stripJson(tool, cfg)
-  if (isDeepStrictEqual(stripped, cfg)) return []
-  const backup = readText(file + BACKUP_SUFFIX)
+  if (isDeepStrictEqual(stripped, cfg)) {
+    removeBackup(backupFile)
+    return []
+  }
+  const backup = readBackup(backupFile)
   if (backup !== null && isDeepStrictEqual(stripped, parseJson(backup, file))) {
     // Unchanged apart from us: put the original bytes back
     writeAtomic(file, backup)
@@ -206,6 +245,7 @@ function uninstallJson(tool, file) {
   } else {
     writeAtomic(file, JSON.stringify(stripped, null, 2) + '\n')
   }
+  removeBackup(backupFile)
   return [file]
 }
 
@@ -267,11 +307,17 @@ function installKimi(file, hooksDir, notes) {
 }
 
 function uninstallKimi(file) {
+  const backupFile = file + BACKUP_SUFFIX
   const current = readText(file)
-  if (current === null || !current.includes(RELAY)) return []
+  if (current === null) return []
+  if (!current.includes(RELAY)) {
+    removeBackup(backupFile)
+    return []
+  }
   const next = stripKimi(current)
-  if (next === '' && !existsSync(file + BACKUP_SUFFIX)) unlinkSync(file)
+  if (next === '' && readBackup(backupFile) === null) unlinkSync(file)
   else writeAtomic(file, next)
+  removeBackup(backupFile)
   return [file]
 }
 

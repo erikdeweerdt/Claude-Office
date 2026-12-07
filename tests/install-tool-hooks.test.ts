@@ -1,6 +1,6 @@
 /** scripts/install-tool-hooks.mjs — connects other AI tools to the office by editing their own config, and takes it back out exactly. */
 
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -92,6 +92,7 @@ describe('JSON configs keep what is not ours', () => {
       expect(read(`${file}.claude-office.bak`)).toBe(original)
       uninstall(tool, { home })
       expect(read(file)).toBe(original)
+      expect(existsSync(`${file}.claude-office.bak`)).toBe(false)
     })
 
     it(`${tool}: uninstall keeps a hook the user added after install`, () => {
@@ -105,9 +106,74 @@ describe('JSON configs keep what is not ours', () => {
       const after = JSON.parse(read(file))
       expect(after['added-later']).toEqual({ note: 'mine' })
       expect(read(file)).not.toContain('office-relay.py')
+      expect(existsSync(`${file}.claude-office.bak`)).toBe(false)
       check(after)
     })
   }
+
+  it('keeps a user handler that shares a Codex or Gemini group with ours', () => {
+    for (const tool of ['codex', 'gemini']) {
+      const file = targetFile(tool, home)
+      const event = tool === 'codex' ? 'Stop' : 'BeforeTool'
+      const userHandler = { type: 'command', command: 'mine' }
+      const officeHandler = { type: 'command', command: `python3 -I "${HOOKS_DIR}/office-relay.py" ${tool}` }
+      const group = tool === 'codex'
+        ? { hooks: [officeHandler, userHandler] }
+        : { matcher: 'custom', hooks: [officeHandler, userHandler] }
+      write(file, JSON.stringify({ hooks: { [event]: [group] } }))
+
+      install(tool, opts())
+      const installed = JSON.parse(read(file))
+      expect(installed.hooks[event].some((entry: any) => entry.hooks.some((hook: any) => hook.command === 'mine'))).toBe(true)
+      uninstall(tool, { home })
+      const after = JSON.parse(read(file))
+      expect(after.hooks[event]).toEqual([tool === 'codex'
+        ? { hooks: [userHandler] }
+        : { matcher: 'custom', hooks: [userHandler] }])
+    }
+  })
+
+  it('removes a stale backup when uninstall finds no office handler', () => {
+    const file = targetFile('codex', home)
+    const original = JSON.stringify({ hooks: { Stop: [{ hooks: [{ command: 'mine' }] }] } })
+    write(file, original)
+    write(`${file}.claude-office.bak`, 'stale backup')
+    expect(uninstall('codex', { home }).changed).toEqual([])
+    expect(read(file)).toBe(original)
+    expect(existsSync(`${file}.claude-office.bak`)).toBe(false)
+  })
+
+  it('keeps the backup when the JSON config is missing during uninstall', () => {
+    const file = targetFile('codex', home)
+    const original = JSON.stringify({ model: 'example' })
+    write(file, original)
+    install('codex', opts())
+    rmSync(file)
+    expect(uninstall('codex', { home }).changed).toEqual([])
+    expect(read(`${file}.claude-office.bak`)).toBe(original)
+  })
+
+  it('refuses a symlinked backup and leaves it untouched', () => {
+    const file = targetFile('codex', home)
+    const original = JSON.stringify({ model: 'example' })
+    const target = join(home, 'backup-target')
+    write(file, original)
+    write(target, 'keep this')
+    symlinkSync(target, `${file}.claude-office.bak`)
+    expect(() => install('codex', opts())).toThrow(/symlink/i)
+    expect(read(file)).toBe(original)
+    expect(lstatSync(`${file}.claude-office.bak`).isSymbolicLink()).toBe(true)
+    expect(read(target)).toBe('keep this')
+  })
+
+  it('ignores a stale temporary file from another process', () => {
+    const file = targetFile('codex', home)
+    const stale = `${file}.claude-office.${process.pid + 1}.tmp`
+    write(stale, 'keep this')
+    expect(() => install('codex', opts())).not.toThrow()
+    expect(read(file)).toContain('office-relay.py')
+    expect(read(stale)).toBe('keep this')
+  })
 
   it('codex: tells the person to approve the hook with /hooks', () => {
     mkdirSync(join(home, '.codex'), { recursive: true })
@@ -138,6 +204,16 @@ describe('JSON configs keep what is not ours', () => {
 describe('kimi config.toml', () => {
   beforeEach(() => mkdirSync(join(home, '.kimi'), { recursive: true }))
 
+  it('keeps the backup when config.toml is missing during uninstall', () => {
+    const file = targetFile('kimi', home)
+    const original = 'api_key = "example"\n'
+    write(file, original)
+    install('kimi', opts())
+    rmSync(file)
+    expect(uninstall('kimi', { home }).changed).toEqual([])
+    expect(read(`${file}.claude-office.bak`)).toBe(original)
+  })
+
   it('adds a marked block of [[hooks]] tables, and uninstall restores the file byte for byte', () => {
     const file = targetFile('kimi', home)
     const original = 'model = "kimi-k2"\n\n[ui]\ntheme = "dark"'
@@ -149,6 +225,7 @@ describe('kimi config.toml', () => {
     expect(text).toMatch(/\[\[hooks\]\]\nevent = "PreToolUse"\ncommand = ".*office-relay\.py.* kimi"\ntimeout = 2\n/)
     uninstall('kimi', { home })
     expect(read(file)).toBe(original)
+    expect(existsSync(`${file}.claude-office.bak`)).toBe(false)
   })
 
   it('keeps [[hooks]] the user wrote', () => {
@@ -198,6 +275,7 @@ describe('kimi config.toml', () => {
     expect(read(file)).toContain('model = "kimi-k2"')
     expect(read(file)).toContain('command = "mine"')
     expect(status('kimi', { home })).toBe('not-connected')
+    expect(existsSync(`${file}.claude-office.bak`)).toBe(false)
   })
 })
 
