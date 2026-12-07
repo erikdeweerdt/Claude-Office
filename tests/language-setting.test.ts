@@ -10,7 +10,7 @@ import WebSocket from 'ws'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { listen, loadOffice, officeProtocols, removeOffice, type Office } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, removeOffice, type Office } from './helpers'
 import { loadLocales, setLanguage, t, useLocaleDir } from '../server/i18n.js'
 
 type Message = Record<string, any>
@@ -55,7 +55,7 @@ describe('the language setting', () => {
   })
 
   it('GET /settings reports language null and the language list', async () => {
-    const res = await request(office.server.app).get('/settings')
+    const res = await getAuthed(office.server, '/settings')
     expect(res.status).toBe(200)
     expect(res.body.language).toBeNull()
     expect(res.body.languages[0]).toEqual(expect.objectContaining({ code: 'en', name: 'English', englishName: 'English', completeness: 100, status: null }))
@@ -64,7 +64,7 @@ describe('the language setting', () => {
   it('POST /settings without the UI token refuses a language change', async () => {
     const res = await request(office.server.app).post('/settings').send({ language: 'en' })
     expect([401, 403]).toContain(res.status)
-    expect((await request(office.server.app).get('/settings')).body.language).toBeNull()
+    expect((await getAuthed(office.server, '/settings')).body.language).toBeNull()
   })
 
   it('POST /settings refuses an unknown language', async () => {
@@ -74,28 +74,29 @@ describe('the language setting', () => {
     expect(res.body.error).toMatch(/language/)
   })
 
-  it('POST /settings sets the language and broadcasts it, to read-only pages too', async () => {
+  it('POST /settings sets the language and broadcasts it to every page, and the untrusted snapshot (the LAN tier) carries it too', async () => {
     const trusted = await connect(url, officeProtocols(office.server))
-    const readOnly = await connect(url)
-    sockets.push(trusted.ws, readOnly.ws)
+    const other = await connect(url, officeProtocols(office.server))
+    sockets.push(trusted.ws, other.ws)
     const first = await trusted.next(m => m.type === 'snapshot')
     expect(first.language).toBeNull()
-    expect((await readOnly.next(m => m.type === 'snapshot')).language).toBeNull()
+    expect((await other.next(m => m.type === 'snapshot')).language).toBeNull()
 
     const res = await request(office.server.app).post('/settings')
       .set('Authorization', `Bearer ${office.server.UI_TOKEN}`).send({ language: 'en' })
     expect(res.status).toBe(200)
     expect(await trusted.next(m => m.type === 'settings')).toEqual({ type: 'settings', language: 'en' })
-    expect(await readOnly.next(m => m.type === 'settings')).toEqual({ type: 'settings', language: 'en' })
+    expect(await other.next(m => m.type === 'settings')).toEqual({ type: 'settings', language: 'en' })
 
-    const again = await connect(url)
+    const again = await connect(url, officeProtocols(office.server))
     sockets.push(again.ws)
     expect((await again.next(m => m.type === 'snapshot')).language).toBe('en')
+    expect(office.server.buildSnapshot(false).language).toBe('en')
 
     // null puts it back to "not chosen"
     await request(office.server.app).post('/settings')
       .set('Authorization', `Bearer ${office.server.UI_TOKEN}`).send({ language: null })
-    expect((await request(office.server.app).get('/settings')).body.language).toBeNull()
+    expect((await getAuthed(office.server, '/settings')).body.language).toBeNull()
   })
 })
 
@@ -105,7 +106,7 @@ describe('a saved language that no longer exists', () => {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ language: 'xx' }))
     const office = await loadOffice({ dir })
     try {
-      expect((await request(office.server.app).get('/settings')).body.language).toBeNull()
+      expect((await getAuthed(office.server, '/settings')).body.language).toBeNull()
     } finally {
       removeOffice(office)
     }

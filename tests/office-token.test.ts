@@ -10,7 +10,7 @@ import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
-  OFFICE_TOKEN_KEY, WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX,
+  OFFICE_TOKEN_KEY, WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX, WS_TOKEN_REQUIRED,
   captureOfficeToken, clearOfficeToken, getOfficeToken, officeWsProtocols, resetOfficeTokenMemory, setOfficeToken, splitTokenFromHash,
   type HashLocation, type ReplaceHistory, type TokenStorage,
 } from '../src/officeToken'
@@ -184,6 +184,45 @@ describe('officeWsProtocols (what useAgentSocket offers on every (re)connect)', 
     expect(source).toContain('new WebSocket(url, socketProtocols())')
     expect(source).toMatch(/pageWsProtocols\(\{ viewerKey: getViewerKey\(\), safe: mayCarryOfficeToken\(window\.location\) \}\)/)
     expect(source).toMatch(/msg\.type === 'auth'/)
+  })
+})
+
+describe('a page the server refuses (no office token, or a stale one)', () => {
+  it('useAgentSocket tells the token close apart from a server that is down: trusted false, no "reconnecting", a quiet retry', async () => {
+    const { readFileSync } = await import('node:fs')
+    const source = readFileSync(new URL('../src/hooks/useAgentSocket.ts', import.meta.url), 'utf8')
+    // The same reason the server closes with (tests/ws-auth.test.ts compares the two)
+    expect(WS_TOKEN_REQUIRED).toBe('Office token required')
+    const onclose = source.slice(source.indexOf('ws.onclose'), source.indexOf('ws.onerror'))
+    const start = onclose.indexOf('if (evt.code === 1008 && evt.reason === WS_TOKEN_REQUIRED)')
+    expect(start).toBeGreaterThan(0)
+    const refused = onclose.slice(start, onclose.indexOf('return\n', start))
+    expect(refused).toContain('setTrusted(false)')
+    expect(refused).toContain('scheduleReconnect(BACKOFF_MAX)')
+    // The "closed" connection event (the strip's RECONNECTING and "start the server") comes only after that branch
+    expect(refused).not.toContain("socket: 'closed'")
+    expect(onclose.indexOf("socket: 'closed'")).toBeGreaterThan(onclose.indexOf('if (evt.code === 1008'))
+    // A token stored by another tab (the link opened there) ends the wait at once
+    expect(source).toMatch(/evt\.key !== OFFICE_TOKEN_KEY/)
+  })
+
+  it('the status strip shows the amber notice with the command, and not the "start the server" hint, while the server is up', async () => {
+    const g = globalThis as unknown as { window?: unknown }
+    const had = 'window' in g
+    if (!had) g.window = { location: { search: '', hash: '', pathname: '/', protocol: 'http:', hostname: '127.0.0.1', host: '127.0.0.1:3334', port: '3334', origin: 'http://127.0.0.1:3334' } }
+    try {
+      const { default: StatusStrip } = await import('../src/components/StatusStrip')
+      const { initialHealth } = await import('../src/officeReducer')
+      const now = Date.now()
+      const office = { current: { health: { ...initialHealth(now), connection: 'online', onlineSince: now } } } as any
+      const html = renderToStaticMarkup(React.createElement(StatusStrip, { office, sessions: [], readOnly: true }))
+      expect(html).toContain('data-testid="strip-read-only"')
+      expect(html).toContain('npm run open')
+      expect(html).not.toContain('npm run server')
+      expect(renderToStaticMarkup(React.createElement(StatusStrip, { office, sessions: [], readOnly: false }))).not.toContain('strip-read-only')
+    } finally {
+      if (!had) delete g.window
+    }
   })
 })
 

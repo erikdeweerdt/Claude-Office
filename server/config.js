@@ -95,15 +95,14 @@ function readPortVar(env, name, fallback, log) {
  * the doctor would call the server down, while hooks (which say localhost)
  * kept arriving. Binding IPv4 loopback for it keeps every client working.
  *
- * Anything else is refused on purpose, not merely unsupported. The threat
- * model in server/index.js keeps every GET, POST /chat and the WebSocket
- * open on loopback: the office page has no token, and on this machine the
- * worst a local process can do with them is read what the office already
- * shows. On a LAN address those same routes would hand the boss's prompts,
- * Claude's replies and every agent's task to anyone on the network. The UI
- * token (#31) covers only POST /permission/:id and POST /settings; it would
- * have to cover every route before a non-loopback bind is safe, so until
- * then the request is logged with the reason and the server binds loopback.
+ * Anything else is refused on purpose, not merely unsupported. Every route
+ * but GET /health needs the office token or the UI token (server/index.js),
+ * but the listener speaks plain HTTP: on a LAN address the token would cross
+ * the network in clear (the page's link, every bearer header, the WebSocket
+ * handshake), and whoever read it would have the boss's prompts, Claude's
+ * replies and every agent's task. Phone mode (server/lan.js) is the way onto
+ * the network, so the request is logged with the reason and the server binds
+ * loopback.
  */
 export function readHost(env = process.env, log = console) {
   const raw = env?.AGENT_OFFICE_HOST
@@ -120,9 +119,9 @@ export function readHost(env = process.env, log = console) {
   }
   log?.error?.(
     `[config] AGENT_OFFICE_HOST=${JSON.stringify(raw)} refused: the office binds loopback only ` +
-    `(127.0.0.1 or localhost). Every GET, POST /chat and the WebSocket are open on loopback by design ` +
-    `(the office page has no token), so a non-loopback bind would expose your prompts, Claude's replies and ` +
-    `the agents' tasks to the network; the UI token work would have to cover every route first. Binding ${DEFAULT_HOST}.`,
+    `(127.0.0.1 or localhost). It speaks plain HTTP, so off loopback the office token would cross the network ` +
+    `in clear (the page's link, every request's bearer header, the WebSocket handshake), and with it your prompts, ` +
+    `Claude's replies and the agents' tasks; for a phone, use phone mode (npm run lan). Binding ${DEFAULT_HOST}.`,
   )
   return DEFAULT_HOST
 }

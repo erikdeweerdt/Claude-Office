@@ -167,9 +167,9 @@ Now spawn agents in Claude Code and watch them appear in the office.
 
 **Claude's turn and needs-you.** The other ten events describe the session's own Claude, kept as `main` on each session (`GET /sessions`, the WebSocket snapshot, every `session_*` broadcast): `UserPromptSubmit` is the boss's prompt (`session_prompt` — or, when a background worker reports back, a wake-up that names the worker and carries only its summary line), every main-thread tool call is Claude *working*, `Stop` is the reply (`session_turn_end`: *waiting* when background tasks are still running, else *idle*), `PermissionRequest` and `Notification` (`permission_prompt`, `idle_prompt`, `quota_auto_resume_*`, `agent_needs_input`) make the session *needs-you* with what it waits on, `StopFailure` is an API *error* (rate limit, overloaded, ...), `PreCompact`/`PostCompact` show *compacting*, `CwdChanged` moves the project tag after a `cd`, and `PostModelSwitch` updates the model. A permission wait is shown only once it has lasted 300 ms (a headless `-p` session auto-denies and moves on faster than that), the completion of the call that asked (matched by a hash of its input, so a `git status` finishing beside the `git push` that asked does not count) or the end of that thread's batch (`PostToolBatch`) lowers the hand — for a dialog a subagent raised, the subagent's own next step or its finish does too — and so does Claude Code's session registry leaving *waiting* (the dialog was answered or dismissed in the terminal, an Esc included); a hand nobody answers comes down after ten minutes, restart or not. The hook prints nothing on `UserPromptSubmit` and always exits 0, so nothing is injected into Claude's context and no prompt is ever blocked; the compaction summary and a worker's result are never forwarded. What the office keeps of the conversation is a setting — see `logPrompts` under [Security](#security).
 
-**MCP questions, auto-mode denials, teammates.** Four more events, all with the shapes the [hooks reference](https://code.claude.com/docs/en/hooks) documents (none could be fired on the machine this was built on). `Elicitation` — an MCP server asking you something in the middle of a tool call, a form or a URL to open — raises the session's hand like a permission does (kind `elicitation`: a chime, the amber pill, *✋ github is asking you something*); `ElicitationResult` (you answered, declined or pressed Esc), that MCP call finishing, the turn ending or the ten-minute timeout lowers it, and other tool calls running beside it do not. Only the server's name travels: the question, its URL and its form fields stay in the hook, the answer you typed is never read, and the server drops a question text should anything else post one — so no view, trusted or read-only, ever carries it. `PermissionDenied` (auto mode's classifier refused a call; it never fires for a dialog you deny yourself) is shown like a failed tool call on the character that asked — *🚫 denied: Bash (auto mode — Irreversible Local Destruction)*: the tool's name and the classifier's bracketed category, never the command. `TeammateIdle` (an agent-team teammate finished its turn) makes the server read that team's task list at once (see the task board below). The hook prints nothing on any of them and exits 0 — on these events stdout would answer the MCP question, replace your answer or stop the teammate. Not registered, on purpose: `WorktreeCreate` (a command hook there *replaces* git's worktree creation and must print the new path, so registering the tracker would break `--worktree` and `isolation: "worktree"`), `WorktreeRemove` (fires only for worktrees such a hook made), and `FileChanged`, `ConfigChange` and `InstructionsLoaded` (file and settings churn with nothing to draw).
+**MCP questions, auto-mode denials, teammates.** Four more events, all with the shapes the [hooks reference](https://code.claude.com/docs/en/hooks) documents (none could be fired on the machine this was built on). `Elicitation` — an MCP server asking you something in the middle of a tool call, a form or a URL to open — raises the session's hand like a permission does (kind `elicitation`: a chime, the amber pill, *✋ github is asking you something*); `ElicitationResult` (you answered, declined or pressed Esc), that MCP call finishing, the turn ending or the ten-minute timeout lowers it, and other tool calls running beside it do not. Only the server's name travels: the question, its URL and its form fields stay in the hook, the answer you typed is never read, and the server drops a question text should anything else post one — so no view, trusted, phone or LAN, ever carries it. `PermissionDenied` (auto mode's classifier refused a call; it never fires for a dialog you deny yourself) is shown like a failed tool call on the character that asked — *🚫 denied: Bash (auto mode — Irreversible Local Destruction)*: the tool's name and the classifier's bracketed category, never the command. `TeammateIdle` (an agent-team teammate finished its turn) makes the server read that team's task list at once (see the task board below). The hook prints nothing on any of them and exits 0 — on these events stdout would answer the MCP question, replace your answer or stop the teammate. Not registered, on purpose: `WorktreeCreate` (a command hook there *replaces* git's worktree creation and must print the new path, so registering the tracker would break `--worktree` and `isolation: "worktree"`), `WorktreeRemove` (fires only for worktrees such a hook made), and `FileChanged`, `ConfigChange` and `InstructionsLoaded` (file and settings churn with nothing to draw).
 
-In the office that record is one Claude per terminal (`main-<session id>`, created by the session's first event or the snapshot, seated by the boss when that desk is free): the boss shouts each prompt across the office from wherever he is, without getting up (a speech bubble with its first 48 characters on one line, `SHOUT_MAX_CHARS`; a bare **!** on a page that gets prompts without their text: read-only, phone and LAN pages, or `logPrompts` off), the Claude it is for looks up with a yellow **!** over its head wherever it sits, and the prompt lands in the chat as before; the bubble and the **!** go after 3.2 s (`SHOUT_MS`), and the bell on the wall rings with each prompt. Claude types through the turn with its tool calls as its status line, its reply is a chat row (prompt and reply rows are tagged, under the boss and that session's Claude — never fetched from `GET /chat`), it dozes off 30 s after an idle turn end, holds a glass of water while background workers are still out, sweeps its desk during a compaction, wears a red ⚠ badge after an API error, and raises a hand while it waits on you — a chime, an amber *needs you* pill and a ✋ in front of the window title, all of which go when the server's record moves on (the granted tool, the batch end, the ten-minute timeout, your next prompt). An idle prompt and a quota pause are soft: no chime, no title prefix. Shouts, visits and timers are reducer effects (`src/officeReducer.ts`), so every one of these is unit-tested with synthetic events.
+In the office that record is one Claude per terminal (`main-<session id>`, created by the session's first event or the snapshot, seated by the boss when that desk is free): the boss shouts each prompt across the office from wherever he is, without getting up (a speech bubble with its first 48 characters on one line, `SHOUT_MAX_CHARS`; a bare **!** on a page that gets prompts without their text: phone and LAN pages, or `logPrompts` off), the Claude it is for looks up with a yellow **!** over its head wherever it sits, and the prompt lands in the chat as before; the bubble and the **!** go after 3.2 s (`SHOUT_MS`), and the bell on the wall rings with each prompt. Claude types through the turn with its tool calls as its status line, its reply is a chat row (prompt and reply rows are tagged, under the boss and that session's Claude — never fetched from `GET /chat`), it dozes off 30 s after an idle turn end, holds a glass of water while background workers are still out, sweeps its desk during a compaction, wears a red ⚠ badge after an API error, and raises a hand while it waits on you — a chime, an amber *needs you* pill and a ✋ in front of the window title, all of which go when the server's record moves on (the granted tool, the batch end, the ten-minute timeout, your next prompt). An idle prompt and a quota pause are soft: no chime, no title prefix. Shouts, visits and timers are reducer effects (`src/officeReducer.ts`), so every one of these is unit-tested with synthetic events.
 
 **Answer permissions from the office.** What a `PermissionRequest` hook prints decides the dialog, so the office can answer it for you. While a session waits on "Do you want to run this command?" a card appears beside the chat column — *Claude wants to run Bash* / *write probe.txt*, the project and session, the command or path in a monospace box, a thin bar for the time left — with **Allow** (dialog option 1), **Allow & remember** (option 2: the dialog's own suggestion, say *switch this session to accept-edits*, shown in the tooltip; only offered when the dialog made one) and **Deny** (option 3, which tells Claude "Denied from Claude Office" and lets it carry on); with one card up, `y` and `n` work too. The tracker POSTs that one event in the foreground and long-polls `GET /permission/<id>` until the server has an answer, then prints the exact hook output; every other event is still a backgrounded curl. The terminal always wins: Claude Code never cancels the hook when you answer the dialog yourself, so any later activity of the session — the tool running, the batch ending, your next prompt, a new permission request, the session ending — releases the wait and the card fades with *answered in the terminal*. A headless `claude -p` session fires no `Notification` and auto-denies the call the moment the hook returns, so a pending permission expires after **15 s** unless the session is known to be interactive — a `Notification` (`permission_prompt` fires about 6 s in, whenever you are not looking at the terminal) has been seen for it, now or earlier — in which case it may wait **10 minutes**, inside the hook's default 600 s timeout; the card's bar stretches when that happens. The whole thing is a setting, `answerPermissions` (default on, `GET`/`POST /settings`, the **Answer here** toggle in the chat header or in [Settings](#settings-panel)): the server mirrors it as the marker file `~/.agent-office/answer-permissions`, which the hook checks before deciding to wait, so turning it off costs no round trip and leaves the hook exactly as it was. The hook never answers when the server is down or says nothing, nothing is ever auto-allowed, and who may click is covered under [Security](#security).
 
@@ -204,7 +204,7 @@ Two things to know. Plugin hooks merge with the ones in your settings, so pick o
 
 "Nothing appears" is almost always one of three things: the server is not running, the hooks are not installed (or point at a checkout that has since moved), or Claude Code simply has not run a tool yet. Two places tell you which:
 
-- **The status strip** along the bottom of the office (hidden under `?sim` / `?video`, which get a `SIM` badge instead) shows `ONLINE` / `RECONNECTING…` / `OFFLINE` for the WebSocket to the office server (the page's own origin when the server serves it, `127.0.0.1:$AGENT_OFFICE_PORT` under Vite), then `hooks: last seen 12 s ago` once a hook event has reached the server — or, after a minute online with nothing heard (and the server up that long), `no hook events yet — run npm run install-hooks` — then the sessions, as in `3 sessions · 1 not hooked · 2 need you` (a session Claude Code runs without the hooks reporting it, and one waiting on a permission dialog or a question; each part is left out at zero), and the server version. Hover it for the details and the command to type, including which sessions are not hooked and what each waiting one waits on; while the server is down the strip says so and shows `npm run server`. A page without the office token (opened from a bare address rather than the link) says *read-only: open the link from `npm run open`* in amber — see [Security](#security).
+- **The status strip** along the bottom of the office (hidden under `?sim` / `?video`, which get a `SIM` badge instead) shows `ONLINE` / `RECONNECTING…` / `OFFLINE` for the WebSocket to the office server (the page's own origin when the server serves it, `127.0.0.1:$AGENT_OFFICE_PORT` under Vite), then `hooks: last seen 12 s ago` once a hook event has reached the server — or, after a minute online with nothing heard (and the server up that long), `no hook events yet — run npm run install-hooks` — then the sessions, as in `3 sessions · 1 not hooked · 2 need you` (a session Claude Code runs without the hooks reporting it, and one waiting on a permission dialog or a question; each part is left out at zero), and the server version. Hover it for the details and the command to type, including which sessions are not hooked and what each waiting one waits on; while the server is down the strip says so and shows `npm run server`. A page without the office token (opened from a bare address rather than the link) gets nothing from the server; the strip stays online and says *read-only: open the link from `npm run open`* in amber — see [Security](#security).
 - **The session strip** in the title bar lists every running Claude Code process within two seconds, hooks or no hooks, straight from Claude Code's own registry (`~/.claude/sessions`, see **Sessions without hooks** above). A grey, dashed *not hooked* pill means the session is running and only the hooks are missing; no pill at all means Claude Code is not running (or writes its registry somewhere else — `GET /registry` shows the directory the server reads).
 - **`npm run doctor`** prints a `PASS` / `WARN` / `FAIL` line per link in the chain: the Node version; the hook entries in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`) running an `agent-tracker.sh` that exists — the installer's own rule — or the `agent-office` plugin being installed; the status line; `python3` / `bash` / `curl` on the PATH; the server answering `GET /health` on `AGENT_OFFICE_PORT` and whether hooks have reached it since it started; the auth token (present, mode `0600`); `dist/` built. It ends with the install, uninstall and start commands and exits 1 on any `FAIL`, so it works in a script too (`--json` for machine-readable output).
 
@@ -257,7 +257,7 @@ Requirements everywhere: Node 22 (what CI runs; `better-sqlite3` is a native mod
 
 ## The start/stop scripts
 
-`start-office.sh` starts the server, Vite and the chat AI watcher, each in its own process group, and records their pids in `~/.agent-office/server.pid`, `vite.pid` and `chat-watcher.pid`. `stop-office.sh` stops exactly those processes — a browser holding a WebSocket to `:3334`, the Electron app or an unrelated Vite on `:3333` are never touched. If you started the server some other way, `bash scripts/stop-office.sh --force` additionally kills whatever is *listening* on the office ports. Ctrl+C in `start-office.sh` stops everything it started; on a box without `open`/`xdg-open` it prints the URL instead of aborting.
+`start-office.sh` starts the server (in dev mode, `--dev`, so it lets in the Vite page), Vite and the chat AI watcher, each in its own process group, and records their pids in `~/.agent-office/server.pid`, `vite.pid` and `chat-watcher.pid`. `stop-office.sh` stops exactly those processes — a browser holding a WebSocket to `:3334`, the Electron app or an unrelated Vite on `:3333` are never touched. If you started the server some other way, `bash scripts/stop-office.sh --force` additionally kills whatever is *listening* on the office ports. Ctrl+C in `start-office.sh` stops everything it started; on a box without `open`/`xdg-open` it prints the URL instead of aborting.
 
 The chat AI watcher (`scripts/chat-ai-watcher.sh`, log in `~/.agent-office/chat-ai.log`) only answers messages a person typed in the office chat — its own replies, the agents' `starting:`/`done:` announcements, agent-to-agent messages and `/commands` are never answered — and runs `claude -p` with `--max-turns 1 --model claude-haiku-5-5 --safe-mode --strict-mcp-config --tools "" --no-session-persistence` under a timeout, so a reply never fires the office's own hooks or loads your project's MCP servers. Knobs (all optional): `CHAT_AI_MODEL`, `CHAT_AI_TIMEOUT` (seconds, default 60), `CHAT_AI_MAX_REPLIES_PER_MIN` (default 5), `CHAT_AI_POLL_INTERVAL` (default 8). Every script honours `AGENT_OFFICE_HOME` (state dir) and `AGENT_OFFICE_PORT` (default 3334); `start-office.sh`/`stop-office.sh` also take `AGENT_OFFICE_UI_PORT` (default 3333). The server, the hook, the status line, the page and the desktop app read the same `AGENT_OFFICE_PORT`, so one export moves the whole office — see [Configuration](#configuration).
 
@@ -308,7 +308,7 @@ The numbers are Claude Code's own: `npm run install-hooks` registers `hooks/stat
 | `claude-haiku-4-5`, `claude-3-5-haiku`, `claude-3-5-sonnet`, `claude-3-7-sonnet`, `claude-sonnet-4(-0)`, `claude-sonnet-4-5`, `claude-sonnet-4-6`, `claude-opus-4(-0)`, `claude-opus-4-1`, `claude-opus-4-5`, `claude-opus-4-6` | 200,000 | the same table |
 | anything else | 200,000, marked approximate (`≈`) | the default; more than 200k tokens in use means the 1M variant, so the window becomes 1M (also approximate) |
 
-Dated, Bedrock and Vertex spellings of an id count as the id. The reading refreshes when a hook event for the session arrives, at most once every 5 s per session (a burst ends in one trailing read), from the end of the file only, after the server has answered the hook. The panel draws it with a small **est.** marker; its tooltip says it comes from the transcript because no status line is registered. **PAYROLL** and **ELECTRICITY** are not estimated — the transcript has no cost and no rate limits, and the office does not price tokens or invent limits — so when no session reports them the tiles say *needs the status line* (hover for `npm run install-status-line`), and an estimated session's row shows no cost. The moment a real status line reports for that session it wins and the estimate stops for good. The estimate is numbers and a model id only, never what was said, so it is on the open `GET /status` with `source: "transcript"` and an `estimate` block (`tokens`, `basis`: `model` / `1m-tag` / `unknown` / `overflow`, `approximate`); status-line sessions carry `source: "statusline"`.
+Dated, Bedrock and Vertex spellings of an id count as the id. The reading refreshes when a hook event for the session arrives, at most once every 5 s per session (a burst ends in one trailing read), from the end of the file only, after the server has answered the hook. The panel draws it with a small **est.** marker; its tooltip says it comes from the transcript because no status line is registered. **PAYROLL** and **ELECTRICITY** are not estimated — the transcript has no cost and no rate limits, and the office does not price tokens or invent limits — so when no session reports them the tiles say *needs the status line* (hover for `npm run install-status-line`), and an estimated session's row shows no cost. The moment a real status line reports for that session it wins and the estimate stops for good. The estimate is numbers and a model id only, never what was said, so it is on `GET /status` (any token, the UI token included) with `source: "transcript"` and an `estimate` block (`tokens`, `basis`: `model` / `1m-tag` / `unknown` / `overflow`, `approximate`); status-line sessions carry `source: "statusline"`.
 
 ## Seasons
 
@@ -369,7 +369,7 @@ The ⚙ at the right of the title bar opens one panel for the settings that used
 | AI chat monitor | server (`POST /chat/cron-state`) | Same as the header's **AI On / Off** toggle |
 | Language | server (`POST /settings`, UI token) | The whole office's language, every page included (see [Languages](#languages)); *Report a translation error* opens a GitHub issue form with the language filled in |
 
-The chat header's pills stay as they were and show the same state: both read one store (`src/serverSettings.ts`), so a change in either shows in both. The server settings are disabled, with the reason, on a read-only page (no office token, so no UI token — the server would refuse), under `?sim` / `?video` (no server) and until the server has answered. The boss sprite is not in the panel: it is `boss.sprite` in `office.config.json`, read when the server starts. The panel's open animation is off under `prefers-reduced-motion`.
+The chat header's pills stay as they were and show the same state: both read one store (`src/serverSettings.ts`), so a change in either shows in both. The server settings are disabled, with the reason, on a page without the office token (so no UI token — the server would refuse), under `?sim` / `?video` (no server) and until the server has answered. The boss sprite is not in the panel: it is `boss.sprite` in `office.config.json`, read when the server starts. The panel's open animation is off under `prefers-reduced-motion`.
 
 ## Sound
 
@@ -405,7 +405,7 @@ The office persists one small row per day in `chat.db` (`daily_stats`, `server/r
 | `incidents` | a `/incident` or a failed deploy while no incident is open; one closes on `/all-clear`, a successful deploy or 10 min without another failed deploy, build or test. The page's own triggers (3 failed tool calls in 5 min, the random events) are decided in the browser and not counted |
 | `cost_usd` | per session reported by the status line: its highest cumulative cost that day minus what it had cost by the previous day it was seen, summed — so a session running past midnight books only its after-midnight spend on the new day |
 
-`GET /recap?date=YYYY-MM-DD` (default today) returns those counts in camelCase plus `today`; numbers only, so it is open like the other read-only GETs. Two helper tables (`daily_seen`, `daily_session_cost`) hold the session and agent ids used to count each thing once and are pruned after 7 days. `/recap` in the chat posts the day as one office-manager line, and **today** at the right of the status strip shows the numbers.
+`GET /recap?date=YYYY-MM-DD` (default today) returns those counts in camelCase plus `today`; numbers only, behind a token like every route (the office page's UI token will do). Two helper tables (`daily_seen`, `daily_session_cost`) hold the session and agent ids used to count each thing once and are pruned after 7 days. `/recap` in the chat posts the day as one office-manager line, and **today** at the right of the status strip shows the numbers.
 
 ## Incident mode — "Prod Is Down"
 
@@ -468,7 +468,7 @@ python3 scripts/agent-message.py --inbox Debugger
 
 Agents with unread messages get a red ✉ badge over their head until they read their inbox.
 
-Under the hood: `POST /chat/reply` takes `recipient`, `type` and `replyTo` (a leading `@Name` in the text works too), `GET /chat?recipient=<name>` returns a recipient's messages, `GET /agents` lists who's in the office, and the latest message per recipient is written to `~/.agent-office/inbox/<name>.json` for sessions that poll. Agents can't message themselves, and a pair of agents is limited to 10 messages a minute (`AGENT_OFFICE_A2A_LIMIT`) so two bots can't loop forever. `POST /chat/reply` and `POST /chat/inbox/read` speak for an agent, so they need the office bearer token (`Authorization: Bearer $(cat ~/.agent-office/auth-token)`); `scripts/agent-message.py` reads the token file for you. The read-only `--who` and `--inbox` listings do not.
+Under the hood: `POST /chat/reply` takes `recipient`, `type` and `replyTo` (a leading `@Name` in the text works too), `GET /chat?recipient=<name>` returns a recipient's messages, `GET /agents` lists who's in the office, and the latest message per recipient is written to `~/.agent-office/inbox/<name>.json` for sessions that poll. Agents can't message themselves, and a pair of agents is limited to 10 messages a minute (`AGENT_OFFICE_A2A_LIMIT`) so two bots can't loop forever. `POST /chat/reply` and `POST /chat/inbox/read` speak for an agent, so they need the office bearer token (`Authorization: Bearer <token>`, read from `~/.agent-office/auth-token`); `scripts/agent-message.py` reads the token file for you, for the `--who` and `--inbox` listings too: every route but `GET /health` needs a token.
 
 ### A2A protocol
 
@@ -480,12 +480,14 @@ The office also speaks a subset of the [Agent2Agent (A2A) protocol](https://a2a-
 | `GET /a2a/agents` | One agent card per agent in the office (with `metadata.officeId` and `unread`) |
 | `POST /a2a` | JSON-RPC 2.0 `message/send` (needs the bearer token) |
 
-`GET /.well-known/agent-card.json` and `GET /a2a/agents` are open (and the cards advertise a `bearer` security scheme). `POST /a2a` delivers a message as an agent, so it needs the office token — send it as `Authorization: Bearer <token>`, the contents of `~/.agent-office/auth-token`:
+`GET /.well-known/agent-card.json` and `GET /a2a/agents` need a token like every route on this server (the cards advertise a `bearer` security scheme). `POST /a2a` delivers a message as an agent, so it needs the office token — send it as `Authorization: Bearer <token>`, the contents of `~/.agent-office/auth-token`:
+
+This command uses process substitution, so run it in bash or zsh:
 
 ```bash
 curl -s 127.0.0.1:3334/a2a \
   -H 'content-type: application/json' \
-  -H "authorization: Bearer $(cat ~/.agent-office/auth-token)" -d '{
+  -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.agent-office/auth-token)") -d '{
   "jsonrpc": "2.0", "id": 1, "method": "message/send",
   "params": { "message": {
     "kind": "message", "messageId": "m1", "role": "agent",
@@ -506,7 +508,7 @@ Type `@<session> <prompt>` in the office chat — `@agent-office fix the failing
 How it works, end to end:
 
 1. `POST /chat` sees the leading `@name` and resolves it to one live session (`resolveMention` in `server/prompt-queue.js`): the Claude Code name or title first, then the project, then a 6+ character prefix of the session id. A mention that names no session (`@claude`) is an ordinary chat line, as before; one that names several is refused with the ids to use instead.
-2. Only **the office page on this Mac** may queue: the request must carry the UI token (the page's own, from its trusted snapshot) or the office token (a local script), and it must not have come through the phone's full-mode LAN gate or an HTTPS proxy name (`mayQueuePrompt`). The phone, a page through `tailscale serve`, a read-only page and any other local process get *🔒 Only the office page on this Mac can queue a prompt for …* and a 401; the prompt text is not stored. A session the hooks do not report (only Claude Code's registry knows it) is refused too: nothing would deliver the prompt.
+2. Only **the office page on this Mac** may queue: the request must carry the UI token (the page's own, from its trusted snapshot) or the office token (a local script), and it must not have come through the phone's full-mode LAN gate or an HTTPS proxy name (`mayQueuePrompt`). The phone and a page through `tailscale serve` get *🔒 Only the office page on this Mac can queue a prompt for …* and a 401; a page or process without a token is refused (401) before the chat sees anything; the prompt text is not stored. A session the hooks do not report (only Claude Code's registry knows it) is refused too: nothing would deliver the prompt.
 3. The prompt is queued in the server's memory (at most **5** per session, **2000** characters each, expiring after **an hour** undelivered; a session's prompts go when it ends), and while anything waits an empty marker file `~/.agent-office/prompt-queue/<session id>` exists.
 4. On **Stop** the hook checks for its session's marker (a `stat`; a Stop with nothing queued stays a background POST). With the marker, it POSTs its `session_turn_end` in the foreground (signed, as always, `--max-time 2`) with `claim: true` and a fresh nonce. The server hands over the oldest prompt — removing it, so it is delivered once — with a proof, `HMAC-SHA256(token, "office-prompt\n" + nonce + "\n" + id + "\n" + text)`.
 5. The hook checks the proof and prints `{"decision": "block", "reason": "The user queued this prompt … :\n\n<prompt>"}`; Claude Code continues the turn with that as its next instruction. A wrong or missing proof, no prompt, or an office that is down or silent prints nothing and the turn ends as usual. The session shows as working again and its last prompt is the queued one.
@@ -515,7 +517,7 @@ Why it cannot loop: each claim removes the prompt it gets, so a run of continuat
 
 Why in memory: a queued prompt is an instruction a session runs with its permissions; one that outlived a restart could fire into a conversation that has moved on. The markers are cleared when the server starts and stops.
 
-What others see: your `@…` line is stored as a transcript row (`msg_type` `prompt`, at the `logPrompts` level), so read-only pages, the LAN viewer and the AI chat watcher never get its text, like any other prompt; the *queued*, *picked up*, *expired* and *dropped* lines name the session and nothing of the prompt. Hooks installed before this feature never claim: re-run `npm run install-hooks` (or `npx @w17ant/agent-office install-hooks`, which copies the hook scripts).
+What others see: your `@…` line is stored as a transcript row (`msg_type` `prompt`, at the `logPrompts` level), so the LAN viewer never gets its text, `GET /chat` returns it only to the office token, and the AI chat watcher drops such rows, like any other prompt; the *queued*, *picked up*, *expired* and *dropped* lines name the session and nothing of the prompt. Hooks installed before this feature never claim: re-run `npm run install-hooks` (or `npx @w17ant/agent-office install-hooks`, which copies the hook scripts).
 
 ## Desktop app (Electron)
 
@@ -539,7 +541,7 @@ npm run build:electron  # Installer for this OS (.dmg, .exe or .AppImage) in rel
 
 **Compact widget** — `Office → Compact widget`, `Cmd/Ctrl+Shift+C`, the tray menu, or `--compact` on the command line — turns the window into a small always-on-top widget showing just the room. The layout is scaled to 60 % and shifted so the chat panel sits off the right edge: the agents keep moving in a 452×409 corner of the screen (top-right the first time) that follows you across virtual desktops and full-screen apps. It resizes (the room scales with it), has its own remembered size and spot, and the title bar is still the drag handle. Toggle it off and the full office comes back where it was. **Always on top** (`Cmd/Ctrl+Shift+T`) is a separate toggle for the full window; the widget is always on top by nature.
 
-**Tray / menu bar.** The app puts a pixel-art desk in the tray (the menu bar on macOS) and reads `GET /agents` and `GET /sessions` every 5 s: the tooltip says `Agent Office — 2 working, 1 needs you` (or `the office is empty`, `server not reachable`), the window title carries the same line, and on macOS the number of working agents — plus `1!` when a session waits on you — sits beside the icon. Its menu, also on right-click in the window: the status line, **Show/Hide office**, **Compact widget**, **Always on top**, **Reset window size**, **Open in browser** (the same office at `http://127.0.0.1:3334/`, or the `AGENT_OFFICE_PORT` it runs on, opened with the office token through the redirect page `npm run open` uses), **Quit**. On macOS and Windows closing the window keeps the app in the tray (the Dock icon, the tray or opening the app again brings the window back); on Linux, where not every desktop shows a tray, closing the window quits.
+**Tray / menu bar.** The app puts a pixel-art desk in the tray (the menu bar on macOS) and reads `GET /agents` and `GET /sessions` every 5 s, each request signed with the office token like the hook's (never the token itself on the wire): the tooltip says `Agent Office — 2 working, 1 needs you` (or `the office is empty`, `server not reachable`), the window title carries the same line, and on macOS the number of working agents — plus `1!` when a session waits on you — sits beside the icon. Its menu, also on right-click in the window: the status line, **Show/Hide office**, **Compact widget**, **Always on top**, **Reset window size**, **Open in browser** (the same office at `http://127.0.0.1:3334/`, or the `AGENT_OFFICE_PORT` it runs on, opened with the office token through the redirect page `npm run open` uses), **Quit**. On macOS and Windows closing the window keeps the app in the tray (the Dock icon, the tray or opening the app again brings the window back); on Linux, where not every desktop shows a tray, closing the window quits.
 
 **Updates.** The packaged app reads `https://api.github.com/repos/W17ant/Claude-Office/releases/latest` when it starts and every 6 hours — unauthenticated, a 10 s timeout, nothing sent but a `User-Agent: Agent-Office/<version>` — and compares the release's `tag_name` with the running version (semver, drafts and prereleases ignored). What happens when it is newer depends on **Update automatically**, a checkbox in the tray and right-click menus (there wherever the app can update itself; on by default, remembered in `update-check.json` in the user-data directory):
 
@@ -585,7 +587,8 @@ Everything is optional; the defaults are the office as described above. Set thes
 | `AGENT_OFFICE_LAN_HOST` | the first private (RFC 1918) IPv4 of this machine | server | The LAN listener's address, in either mode. It must itself be a `10.x`, `172.16–31.x` or `192.168.x` address: `0.0.0.0`, loopback, public addresses and names are refused with the reason logged, and LAN mode stays off |
 | `AGENT_OFFICE_LAN_PORT` | `3335` | server | The LAN listener's port, in either mode |
 | `AGENT_OFFICE_ALLOWED_HOSTS` | none | server, `npm run open -- --host` (a hint only) | Comma-separated host names (`my-mac.tail1234.ts.net`, optionally `:port`) a local HTTPS proxy such as `tailscale serve` reaches the office by: the loopback listener's Host guard accepts them and the origin allowlist accepts `https://<name>[:port]`. Through such a name every route but the static UI needs a token, and the WebSocket the office token. Host names only — a wildcard, scheme, path or IP address is logged and ignored. Never with `tailscale funnel`. See [Phone mode](#phone-mode) |
-| `AGENT_OFFICE_UI_PORT` | `3333` | `start-office.sh`, `stop-office.sh`, the server's origin allowlist | The Vite dev server's port (`start-office.sh` runs `vite --port`); `npm run dev` always uses 3333 |
+| `AGENT_OFFICE_UI_PORT` | `3333` | `start-office.sh`, `stop-office.sh`, the server's origin allowlist (dev mode) | The Vite dev server's port (`start-office.sh` runs `vite --port`); `npm run dev` always uses 3333. The server accepts that origin (and 3333) only in dev mode, below |
+| `AGENT_OFFICE_DEV` | off | server | `1` turns on dev mode, as `node server/index.js --dev` does (`npm run dev:all`, `start-office.sh` and the desktop app's dev window pass the flag): the Vite dev server's page (`AGENT_OFFICE_UI_PORT` and 3333) becomes an allowed origin. Off, only the server's own port is, so a page some other project serves on 3333 cannot talk to the office. Its token is still needed either way (see [Security](#security)) |
 | `AGENT_OFFICE_HOME` | `~/.agent-office` | server, hook, status line, scripts | The runtime dir: auth token, `agents.json`, `chat.db`, inbox files, pid files |
 | `AGENT_OFFICE_EVENT_URL` | `http://127.0.0.1:$AGENT_OFFICE_PORT/event` | hook (`agent-tracker.sh`) | Optional full URL, accepted only for `http://127.0.0.1:<port>/...`, `http://localhost:<port>/...` or `http://[::1]:<port>/...`; anything else is ignored and the loopback URL from `AGENT_OFFICE_PORT` is used |
 | `AGENT_OFFICE_STATUS_URL` | `http://127.0.0.1:$AGENT_OFFICE_PORT/status` | status line (`status-line.sh`) | Optional full URL, accepted only for `http://127.0.0.1:<port>/...`, `http://localhost:<port>/...` or `http://[::1]:<port>/...`; anything else is ignored and the loopback URL from `AGENT_OFFICE_PORT` is used |
@@ -595,7 +598,7 @@ Everything is optional; the defaults are the office as described above. Set thes
 | `AGENT_OFFICE_TEAMS_DIR` | `$CLAUDE_CONFIG_DIR/teams` | server | Where Claude Code keeps each agent team's config (its lead session and members); the team's shared task list is read from the tasks directory (see [Task board](#connect-claude-code)) |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | server, `npm run doctor`, the installer | Claude Code's config dir: the server reads the session registry and the task lists under it, the doctor reads `settings.json` there, and `npm run install-hooks` / `uninstall-hooks` write that `settings.json` (an older installer wrote `~/.claude/settings.json` regardless; the doctor points those entries out) |
 
-**Office settings** live in `~/.agent-office/settings.json`, are read with `GET /settings` (open) and changed with `POST /settings` (the office page's UI token or the office token; a wrong type is a 400):
+**Office settings** live in `~/.agent-office/settings.json`, are read with `GET /settings` (the UI token or the office token, like every route) and changed with `POST /settings` (the office page's UI token or the office token; a wrong type is a 400):
 
 | Setting | Default | Toggle | What it does |
 |---|---|---|---|
@@ -604,14 +607,14 @@ Everything is optional; the defaults are the office as described above. Set thes
 | `notifyPermissions` | `true` | **Notify** | Whether a permission wait the office could answer raises one desktop notification (project and tool only, at most one per session a minute) |
 | `language` | `null` | Settings › Language | The office's language: a code with a file in `locales/`, or `null` (not chosen: English). `GET /settings` also lists `languages` (`code`, `name`, `englishName`, `status`, `completeness`) — see [Languages](#languages) |
 
-`office.config.json` (the boss's name, sprite, colour and emoji) is read by the server at runtime and applied by the page on load, so changing it needs a reload, not a rebuild; `GET /config` shows what the server read. Other knobs (`AGENT_OFFICE_STALE_MINUTES`, `AGENT_OFFICE_A2A_LIMIT`, the `CHAT_AI_*` settings) are described where they apply.
+`office.config.json` (the boss's name, sprite, colour and emoji) is read by the server at runtime and applied by the page on load, so changing it needs a reload, not a rebuild; `GET /config` (with a token, like every route) shows what the server read. Other knobs (`AGENT_OFFICE_STALE_MINUTES`, `AGENT_OFFICE_A2A_LIMIT`, the `CHAT_AI_*` settings) are described where they apply.
 
 ## Languages
 
 The office's words live in `locales/<code>.json`, one file per language, with `locales/en.json` the source every other file is checked against. One office-wide setting, `language`, picks one: the page's labels, tooltips and cards, what the agents say, the server's chat lines (slash-command replies, *queued* / *picked up*, the recap) and the desktop permission notification all follow it, and the AI chat watcher tells `claude -p` to reply in it. The terminal, logs and docs stay English.
 
-- **Choosing it.** Settings › Language (the office page; a read-only page shows it but cannot change it). On first run, with no language saved yet, the office page picks the browser's language once if there is a file for it, else English. Matching: exact, then Chinese by script (`zh-HK` → `zh-TW`; Simplified and Traditional never stand in for each other), any Portuguese → `pt-BR`, then the language part (`es-MX` → `es`).
-- **Every page follows it.** It rides in the WebSocket snapshot (every tier: read-only, phone and LAN pages too) and a change is broadcast as `{ "type": "settings", "language": "<code>" }`. The page remembers the last one in `localStorage` (`agent-office.language`) so it does not flash English before the snapshot.
+- **Choosing it.** Settings › Language (the office page; a page without the office token cannot change it). On first run, with no language saved yet, the office page picks the browser's language once if there is a file for it, else English. Matching: exact, then Chinese by script (`zh-HK` → `zh-TW`; Simplified and Traditional never stand in for each other), any Portuguese → `pt-BR`, then the language part (`es-MX` → `es`).
+- **Every page follows it.** It rides in the WebSocket snapshot (every tier: phone and LAN pages too) and a change is broadcast as `{ "type": "settings", "language": "<code>" }`. The page remembers the last one in `localStorage` (`agent-office.language`) so it does not flash English before the snapshot.
 - **Fallback.** A key a file lacks shows in English, key by key; a chatter list falls back as a whole list. A file that is not valid JSON is skipped with a warning, and a saved language whose file has gone reads as English.
 - **What stays English.** Slash commands, `@`-mentions, setting values, character names, the chat bot's sender names, the `?sim` / `?video` demo content, and the Dunder Mifflin theme's lines (what the cast says and its own office events: quotes from the show read best as they are; `ENGLISH_ONLY` in `shared/i18n.js`, refused in a translation by the check). Chat history is not re-translated: a line stays in the language it was written in.
 - **Formats.** Dates and times use the language's own format; costs are written "$1.23" in every language, like the meters.
@@ -644,29 +647,35 @@ static files and 404s, carries a Content Security Policy,
 the page's live connection.
 
 - **Browsers on other origins** are kept out by the origin allowlist, which
-  refuses every origin but the loopback UI (the Vite port, 3333, and the
-  server's own port, 3334 or `AGENT_OFFICE_PORT`) with a 403 or a 1008 close,
-  and by the JSON content type, which makes a cross-site POST preflight.
+  refuses every origin but the loopback UI (the server's own port, 3334 or
+  `AGENT_OFFICE_PORT`, and, only in dev mode, the Vite port: 3333 and
+  `AGENT_OFFICE_UI_PORT`) with a 403 or a 1008 close, and by the JSON content
+  type, which makes a cross-site POST preflight. Dev mode is
+  `node server/index.js --dev` (what `npm run dev:all`, `start-office.sh` and
+  the desktop app's dev window run) or `AGENT_OFFICE_DEV=1`; outside it a page
+  some other project serves on `localhost:3333` is just another origin.
 - **DNS-rebinding pages** — which reach `127.0.0.1` on a GET that carries no
   `Origin` — are kept out by a **Host-header guard**: the first middleware (and
   the WebSocket handler) serve a request only when its `Host` names a loopback
   host (`localhost`, `127.0.0.1` or `[::1]`, any port) — or, when you set it,
   an `AGENT_OFFICE_ALLOWED_HOSTS` name with exactly its port, whose
   `https://` origin the allowlist then accepts too; anything else is `421`
-  / a `1008` close. A rebinding page's `Host` is still its own domain, so it
-  can no longer read the pending command lines, cwds, titles or agent tasks on
-  the open GETs.
-- **Other local processes and users** are kept out of the conversation and of
-  every route that acts by the **office token**: the contents of
-  `~/.agent-office/auth-token`, a `0600` file only you can read. The hook and
-  the status line never send the token — they **sign** each request with it
-  (below); the office scripts and A2A clients send it as a bearer token from
-  their own memory; the office page gets it through a link only you see
-  (below). Without it, a connection still sees the office — read-only.
+  / a `1008` close. A rebinding page's `Host` is still its own domain, and it
+  holds no token either.
+- **Other local processes and users** are kept out of everything the office
+  knows by the **office token**: the contents of `~/.agent-office/auth-token`,
+  a `0600` file only you can read. Every route but `GET /health` and the built
+  page's files, and the WebSocket, need it or the office page's own UI token
+  (below). The hook and the status line never send the token — they **sign**
+  each request with it (below); the office scripts and A2A clients send it as
+  a bearer token from their own memory, read from the file; the office page
+  gets it through a link only you see (below). Without it a connection gets
+  nothing: a 401, or a 1008 close on the WebSocket.
 
 A non-loopback bind is refused on purpose, not merely unsupported: the
-read-only view and every open `GET` would hand every agent's task and status
-line to the network, and the token travels in clear HTTP.
+listener speaks plain HTTP, so the office token (the page's link, every
+bearer header, the WebSocket handshake) would cross the network in clear,
+and with it every prompt, reply and agent task.
 `AGENT_OFFICE_HOST=0.0.0.0` therefore logs that reason and binds `127.0.0.1`.
 Phone mode's LAN listener is the answer to "but I want to see it on my
 phone": a *second* listener that serves no API route, never accepts the
@@ -708,10 +717,12 @@ it was not running. You rarely type the link:
   challenge)`: a process that took the port while the office was down cannot
   make it, so it is never handed the link (exit 1, "it is not this office").
   The desktop app does the same before it puts the token in its window or in
-  "Open in browser", and shows the office read-only otherwise.
+  "Open in browser", and opens the bare page otherwise (which the server
+  gives nothing).
   (A Snap-confined browser cannot read hidden folders in your home; paste the
-  printed link there.) `--dev` opens the Vite dev server's page instead,
-  `--print` only prints.
+  printed link there.) `--dev` opens the Vite dev server's page instead
+  (which a server in dev mode lets in; it is also what it opens when the
+  server has no build), `--print` only prints.
 - **`bash scripts/start-office.sh`** does the same for the page it starts.
 - **The desktop app** reads the token file once its server answers `/health`
   and loads the window with the link; *Open in browser* in its menu goes
@@ -727,36 +738,40 @@ second server while one is running never clobbers the live token. To
 **rotate** it, stop the office and run `npm run rotate-token` (it deletes the
 file; it refuses while the office is running, `--force` overrides) or delete
 `~/.agent-office/auth-token` yourself; the next start writes a new one, and
-pages that kept the old one drop to read-only until they get the new link.
+pages that kept the old one get nothing until they get the new link.
 
-**Without the token** — a bare `http://127.0.0.1:3334/` bookmark, another
-browser, another local user — the WebSocket still serves the office,
-read-only, and the page says so in the status strip (*read-only: open the link
-from `npm run open`*): agents, tasks, states, status lines, sessions, counts,
-meters and signals — what `GET /agents` and `GET /sessions` show — and no
-conversation. In detail, a read-only connection gets no UI token, no
-`main.lastPrompt` / `main.lastReply` on any session or event, no `text` on
-`session_prompt` / `session_turn_end` (and no chat row with `msg_type`
-`prompt` / `reply`), no `detail` (the command line, path or tool input) or
-`suggestions` on a permission dialog, and no `error` / `detail` (the
-command's output) on a signal. What stays is the office's one-line labels:
-a status line such as `running: npm test` and a dialog's tool and summary show
-the start of a command, as `GET /agents` always has. Permission cards on a
-read-only page show which tool waits but offer no buttons, and the chat's
-*Answer here* toggle is hidden: the server would refuse both.
+**Without the token** (a bare `http://127.0.0.1:3334/` bookmark, another
+browser, another local user) the page loads, since the built UI's files are
+open, but the server gives it nothing: its fetches answer 401 and its WebSocket is
+closed with `1008` *Office token required* before anything is sent. The page
+tells that close from a server that is down: the status strip stays online
+and says *read-only: open the link from `npm run open`* in amber, with no
+agents, sessions, chat or permission cards, and the page tries again quietly
+every 30 s, or at once when another tab of the same browser stores the token
+(the link opened there).
 
-So every route that **acts as an agent, answers for you or destroys state**
-requires the token, conversation text requires it, and the rest stay open:
+So **every route needs a token**, one middleware in front of all of them
+(the ones `server/status.js`, `permissions.js`, `sessions.js`, `tasks.js` and
+`health.js` mount included), so a route added later is covered too. What
+each credential reaches:
 
 | | Routes | Why |
 |---|---|---|
-| **Token required** (bearer **or** a valid request signature) | `POST /event`, `POST /status`, `/chat/reply`, `/a2a`, `/chat/inbox/read`, `/chat/seen`, `/chat/react`, `/chat/video-mode`, `GET /permission/:id` (the hook's long-poll for a decision), and `POST /chat` for a destructive slash command (`/clear`) | Speaks for an agent, writes another agent's inbox, feeds the meters, learns how a permission was decided, or wipes history. The hook and status line authenticate here by **signing** (below); the scripts send the bearer token |
+| **Open** | `GET /health` (counts, the version, the `uiAvailable` flag and, asked with `?challenge=`, the proof below), the built UI's static files, and `GET /` while there is no build (the 404 that says to build it) | The page has to load before it can present the token, and `npm run open`, `start-office.sh`, the desktop app and `npm run doctor` ask `/health` before they hold or trust a token |
+| **Token required** (bearer **or** a valid request signature) | `POST /event`, `POST /status`, `POST /hook/:tool`, `/chat/reply`, `/a2a`, `/chat/inbox/read`, `/chat/seen`, `/chat/react`, `/chat/video-mode`, `GET /permission/:id` (the hook's long-poll for a decision), `POST /chat` for a destructive slash command (`/clear`), and the WebSocket | Speaks for an agent, writes another agent's inbox, feeds the meters, learns how a permission was decided, or wipes history; the WebSocket hands out the UI token. The hook and status line authenticate by **signing** (below); the scripts send the bearer token |
 | **UI token or token, on this machine** | `POST /chat` with a leading `@<session>` (queue a prompt for that session, see [Prompts from the chat](#prompts-from-the-chat)) | Becomes an instruction a Claude Code session acts on, so on top of the token the request must not come through the phone's LAN gate or an HTTPS proxy name |
-| **UI token or token** | `POST /permission/:id` (answer a permission dialog), `POST /settings` | The two things the office page itself may change. The server mints a second secret per process, the UI token, and hands it out in one place only: the WebSocket snapshot of a connection that presented the office token. Nobody without the token file can obtain it. It lives in memory, changes on every restart and is compared in constant time |
-| **Open** | every other `GET` (including `GET /recap`: counts only), `POST /chat` (a plain line a person typed, and the read-only `/status` · `/agents` · `/recap` · `/help` · `/incident` · `/all-clear` commands), `POST /chat/typing`, `POST /chat/cron-state` | The worst these do is read what the read-only office shows or post a chat line |
-| **Open, but the conversation needs the token** | `GET /chat`, `GET /sessions`, `GET /permissions`, `GET /signals`, the WebSocket | Without the token: no chat rows with `msg_type` `prompt` / `reply`, no `main.lastPrompt` / `main.lastReply`, no permission `detail` / `suggestions`, no signal `command` / `error` / `detail`, and the WebSocket is read-only as above. With it (the office page, the office scripts), they are included |
-| **Open, but the descriptions need the token** | `GET /tasks` (the task boards) | Anyone on loopback gets each session's (and agent team's) task subjects, *activeForm*s, states, blockers and owners, and a team's member names — as open as an agent's task on `GET /agents`. A task's description is longer text written from the conversation: only a token holder gets it. The `task_board` broadcasts and the snapshot's `taskBoards` never carry it, so a read-only WebSocket gets them unchanged |
-| **Open, but the transcript needs the UI token or the token** | `GET /agents/:id` (the inspector card) | Anyone on loopback gets the card's history, tool counts and stats — tool names and status lines, what `GET /agents` and `GET /sessions` already show. The transcript tail (what the agent said, the commands it ran) and a session Claude's last prompt and reply go only to the office page, which sends the UI token, or a token holder; anyone else gets `transcriptAvailable: false` with the reason `needs the office token`. A wrong token counts as none. With a token the tail still follows `logPrompts` |
+| **UI token or token** | every other route: every other `GET`, `POST /chat` (a plain line, and the `/status` · `/agents` · `/recap` · `/help` · `/incident` · `/all-clear` commands), `POST /chat/typing`, `POST /chat/cron-state`, `POST /permission/:id` (answer a permission dialog), `POST /settings` | What the office page reads and does. The server mints a second secret per process, the UI token, and hands it out in one place only: the WebSocket snapshot of a connection that presented the office token. Nobody without the token file can obtain it. It lives in memory, changes on every restart and is compared in constant time |
+
+A few reads show more to the office token than to the UI token, because
+the page gets the conversation from its WebSocket instead: `GET /chat` its
+prompt and reply rows (`msg_type` `prompt` / `reply`), `GET /sessions` each
+session's `main.lastPrompt` / `main.lastReply`, `GET /signals` the command
+and its output (`command`, `error`, `detail`), `GET /tasks` a task's
+description. `GET /permissions` gives a dialog's `detail` and `suggestions`,
+and `GET /agents/:id` the transcript tail (what the agent said, the commands
+it ran, following `logPrompts`) and a session Claude's last prompt and reply,
+to either token; a request that only carries a signature gets them without
+(`transcriptAvailable: false`, reason `needs the office token`).
 
 - The token is 32 random bytes, checked in constant time. **Request signing:**
   the hook and the status line never put the token on a command line, where
@@ -768,9 +783,12 @@ requires the token, conversation text requires it, and the rest stay open:
   verifies the signature over the raw body, in constant time, for a timestamp
   within ±60 s, so a signature a reader scrapes from `ps` is useless beyond
   replaying that one request inside the window (the victim's own event). The
-  office scripts (`chat-post.py`, `chat-reply.py`, `agent-message.py`, the chat
-  watchers) and A2A clients instead send `Authorization: Bearer <token>` from
-  their own memory (never argv), and the server accepts either. The link the
+  office scripts (`chat-post.py`, `chat-reply.py`, `chat-poll.py`,
+  `agent-message.py`, the chat watchers, `chat-bridge.sh`, `gather-context.sh`)
+  and A2A clients instead send `Authorization: Bearer <token>` from their own
+  memory (read from the token file; the shell scripts hand it to curl as
+  `-H @<pipe>`, never argv), and the server accepts either. The desktop app's
+  tray signs its two reads (`GET /agents`, `GET /sessions`) like the hook does. The link the
   server prints carries the token, so if you redirect the server's output to a
   file, keep that file private.
 - Everything the server writes under `~/.agent-office` (the token, `agents.json`,
@@ -786,8 +804,9 @@ requires the token, conversation text requires it, and the rest stay open:
   `summary` (the default) keeps the first 200 characters of each, `full` keeps up
   to 2000, `off` keeps nothing — state transitions only, no text stored or
   broadcast. Change it with
-  `curl -X POST http://127.0.0.1:3334/settings -H "Authorization: Bearer $(cat ~/.agent-office/auth-token)" -H 'Content-Type: application/json' -d '{"logPrompts":"off"}'`
-  (it persists in `~/.agent-office/settings.json`; `GET /settings` shows it, and
+  `curl -X POST http://127.0.0.1:3334/settings -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.agent-office/auth-token)") -H 'Content-Type: application/json' -d '{"logPrompts":"off"}'`
+  (run it in bash or zsh; it persists in `~/.agent-office/settings.json`;
+  `GET /settings` shows it, and
   the chat header shows the current level — `prompts: summary` — with that
   command in its tooltip). The office page can also change it, from
   [Settings](#settings-panel), with its UI token. Lowering the level also trims what the sessions
@@ -820,17 +839,15 @@ requires the token, conversation text requires it, and the rest stay open:
   leaves the hook waiting on whatever now holds the port.
 - Errors are returned as `{ "error": ... }` with no stack trace or absolute
   path; message ids are validated and a message's reactions are capped.
-- `GET /roster`, `GET /agents` and the inspector's `GET /agents/:id` do expose
-  each agent's task text (the first 80 characters of the subagent's
-  description), its tool calls and status lines, and the names of the
-  configured MCP servers. `GET /agents/:id` also serves the **transcript
-  tail** — the last few things the agent itself said and the tools it called,
-  read from the end of its own Claude Code transcript — but only to the office
-  page (UI token) or a token holder, as in the table above, and it follows
-  `logPrompts` exactly like the prompts: `off` serves none of it, `summary`
-  200 characters per entry, `full` 2000. The rest is the office's purpose, it
-  is localhost only, and anything on the machine can already read
-  `~/.claude/settings.json`.
+- `GET /roster`, `GET /agents` and the inspector's `GET /agents/:id` expose,
+  to a token holder or the office page, each agent's task text (the first 80
+  characters of the subagent's description), its tool calls and status lines,
+  and the names of the configured MCP servers. `GET /agents/:id` also serves
+  the **transcript tail** (the last few things the agent itself said and the
+  tools it called, read from the end of its own Claude Code transcript) to
+  the same two, as above, and it follows `logPrompts` exactly like the
+  prompts: `off` serves none of it, `summary` 200 characters per entry, `full`
+  2000.
 
 ## Phone mode
 
@@ -918,8 +935,9 @@ app and WebSocket server; it shares no route with the loopback listener.
   one tap a second per connection is passed on; anything else is dropped
   unread. A tap changes nothing the server keeps.
 
-**What a phone sees** is a stricter tier than the read-only view
-(`redactForLan` in `server/index.js`, an allowlist per record and per event
+**What a phone sees** starts from the redacted view `redactForReadOnly`
+keeps (no prompt or reply text, no command lines, no command output) and is
+stricter still (`redactForLan` in `server/index.js`, an allowlist per record and per event
 type, so a field added later stays off the Wi-Fi until someone lists it, and
 an event type nobody classified is not sent): agents (name, role, state,
 timings, session), sessions (state, model, counts), a raised hand with its
@@ -927,7 +945,7 @@ kind and tool name, an API error's one-word kind, permission dialogs' tool and
 deadline, signals' kind and exit code, task boards as post-it states and
 counts, health, incident mode, and chat rows as metadata with empty text (so
 a directed message still flies between desks). Taken out, on top of what the
-read-only view already drops: agent task text and status lines, results and
+redacted view already drops: agent task text and status lines, results and
 errors; session cwds, project names, titles and transcript paths; every chat
 message's text, system rows included; a needs-you's summary and notification
 message; a permission's summary and the project / cwd / title on it; a
@@ -1158,8 +1176,9 @@ host names with at least one dot — wildcards, schemes, paths and IP
 addresses are logged and ignored.
 
 **Through the proxy nothing is open.** Every request through the proxy
-arrives from `127.0.0.1`, so on loopback's rules "any local process" would
-mean every device your tailnet lets reach this machine. And the `Host` alone
+arrives from `127.0.0.1`, so "a process on this machine" would mean every
+device your tailnet lets reach this machine, and the proxy gets a stricter
+rule than loopback's. And the `Host` alone
 cannot tell a proxied request apart: `tailscale serve` routes by the TLS
 name and forwards the client's `Host` unchanged, so a tailnet device could
 send `Host: localhost`. So a request counts as proxied when its `Host` is an
@@ -1177,18 +1196,18 @@ markers, not the key (checked in `ipn/ipnlocal/serve.go` and
 `AGENT_OFFICE_ALLOWED_HOSTS` is set, so a `tailscale serve` pointed at the
 office without it gets nothing open either (the Host guard refuses its name
 anyway). A proxied request needs the office
-token or the UI token as `Authorization: Bearer` for every route — the open
-`GET`s (`/agents`, `/sessions`, `/tasks`, `/config`, `/health`, ...) and
-`POST /chat` included — and gets a `401` without one; only the built UI's
-static files load without it, so the page can start and read `#token=`. Its
-WebSocket needs the office token and is refused with `1008` without it:
-there is no read-only view through the proxy. The office page sends the
-header itself when it was served over HTTPS from such a name (the UI token
-once the WebSocket handed it over; the office token before that, on reads
-only — a `POST` never carries the file token, so `/clear` typed in the chat
-stays refused as on loopback). A request from loopback with a loopback
-`Host` and none of those headers — the hook, the scripts, the desktop app,
-a browser on this machine — works exactly as before. The office token crosses the tailnet only inside Tailscale's HTTPS.
+token or the UI token as `Authorization: Bearer` for every route, `GET
+/health` included (a request signature does not count there: that is the
+hook's, on this machine), and gets a `401` without one, before its body is
+read; only the built UI's static files load without it, so the page can
+start and read `#token=`. Its WebSocket needs the office token and is
+refused with `1008` without it, as on loopback. The office page sends the
+header itself (the UI token once the WebSocket handed it over; the office
+token before that, on reads only: a `POST` never carries the file token, so
+`/clear` typed in the chat stays refused as on loopback). A request from
+loopback with a loopback `Host` and none of those headers (the hook, the
+scripts, the desktop app, a browser on this machine) follows loopback's
+rule: a token for everything but `GET /health` and the page's files. The office token crosses the tailnet only inside Tailscale's HTTPS.
 
 **Use `tailscale serve`, never `tailscale funnel`.** Funnel publishes the
 proxy on the internet. Tailscale marks each request Funnel relays with

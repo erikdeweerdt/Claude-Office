@@ -36,7 +36,7 @@ import tls from 'node:tls'
 import request from 'supertest'
 import WebSocket from 'ws'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office, type OfficeServer } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office, type OfficeServer } from './helpers'
 import {
   readLanConfig, lanFullHostOk, lanFullOriginOk, lanHostOk, lanOriginOk, phoneSecretFrom, offersWsCredential,
   phoneSecretMatches, phoneLink, lanFullRouteAllowed, createLockout, LAN_FULL_ROUTES, PHONE_SECRET_PATTERN,
@@ -428,7 +428,7 @@ describe('the full-mode listener', () => {
     const req = request(base)[method](path).ca(ca)
     return credential === null ? req : req.set('Authorization', bearer(credential))
   }
-  const chatText = async () => JSON.stringify((await request(office.server.app).get('/chat')).body)
+  const chatText = async () => JSON.stringify((await getAuthed(office.server, '/chat')).body)
 
   beforeAll(async () => {
     uiDir = makeUiDir()
@@ -841,10 +841,7 @@ describe('the full-mode listener', () => {
     // On loopback the phone secret is just not the office token
     expect((await request(app).post('/event').set('Authorization', bearer(lan.secret)).send({ type: 'agent_spawned', agent: { id: 'toolu_p', name: 'P', role: 'debugger' } })).status).toBe(401)
     expect((await request(app).post('/settings').set('Authorization', bearer(lan.secret)).send({ answerPermissions: false })).status).toBe(401)
-    const readOnly = (await openWs(loopbackUrl, phoneProtocols(lan.secret))).client!
-    sockets.push(readOnly.ws)
-    await until(() => readOnly.messages.length >= 1)
-    expect(readOnly.messages[0]).toEqual({ type: 'auth', trusted: false })
+    expect(await openWs(loopbackUrl, phoneProtocols(lan.secret))).toEqual({ code: 1008, error: office.server.WS_TOKEN_REQUIRED })
   })
 
   it('stopLan closes it: the port stops answering', async () => {

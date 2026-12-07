@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import Database from 'better-sqlite3'
 import request from 'supertest'
 import { createRecap, recapLine, isRecapDate, localDate, INCIDENT_QUIET_MS } from '../server/recap.js'
-import { loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, postAuthed, postEvent, postUi, removeOffice, type Office } from './helpers'
 
 /** A recap on a fresh in-memory db with a clock the test moves. */
 function freshRecap(start = new Date(2026, 10, 9, 12, 0, 0).getTime()) {
@@ -197,7 +197,7 @@ describe('server: events, signals and status reports feed the recap', () => {
   beforeAll(async () => { office = await loadOffice() })
   afterAll(() => removeOffice(office))
 
-  const recapNow = async () => (await request(office.server.app).get('/recap')).body
+  const recapNow = async () => (await getAuthed(office.server, '/recap')).body
 
   it('a session, an agent that comes and goes, a task, signals and a status report each land once', async () => {
     const { server } = office
@@ -240,7 +240,7 @@ describe('server: events, signals and status reports feed the recap', () => {
   })
 
   it('/incident and /all-clear in the chat open and close the incident tally', async () => {
-    const chat = (text: string) => request(office.server.app).post('/chat').send({ sender: 'Boss', text })
+    const chat = (text: string) => postUi(office.server, '/chat', { sender: 'Boss', text })
     const before = (await recapNow()).incidents
     await chat('/incident')
     await chat('/incident')
@@ -256,8 +256,9 @@ describe('GET /recap', () => {
   beforeAll(async () => { office = await loadOffice() })
   afterAll(() => removeOffice(office))
 
-  it('is open (no token) and answers today by default, numbers only', async () => {
-    const res = await request(office.server.app).get('/recap')
+  it('needs a token like every route (the UI token will do) and answers today by default, numbers only', async () => {
+    expect((await request(office.server.app).get('/recap')).status).toBe(401)
+    const res = await getAuthed(office.server, '/recap', office.server.UI_TOKEN)
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ date: localDate(Date.now()), today: true, ...ZERO })
     for (const [key, value] of Object.entries(res.body)) {
@@ -268,23 +269,23 @@ describe('GET /recap', () => {
   })
 
   it('takes ?date=YYYY-MM-DD and answers zeros for a day with nothing noted', async () => {
-    const res = await request(office.server.app).get('/recap').query({ date: '2020-02-29' })
+    const res = await getAuthed(office.server, '/recap').query({ date: '2020-02-29' })
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ date: '2020-02-29', today: false, ...ZERO })
   })
 
   it('refuses anything that is not a real date', async () => {
     for (const date of ['yesterday', '2026-02-30', '2026-11-9']) {
-      const res = await request(office.server.app).get('/recap').query({ date })
+      const res = await getAuthed(office.server, '/recap').query({ date })
       expect(res.status).toBe(400)
       expect(res.body).toEqual({ error: 'date must be YYYY-MM-DD' })
     }
-    const twice = await request(office.server.app).get('/recap?date=2026-11-09&date=2026-11-10')
+    const twice = await getAuthed(office.server, '/recap?date=2026-11-09&date=2026-11-10')
     expect(twice.status).toBe(400)
   })
 
   it('keeps to the Host guard like every other route', async () => {
-    const res = await request(office.server.app).get('/recap').set('Host', 'evil.example')
+    const res = await getAuthed(office.server, '/recap').set('Host', 'evil.example')
     expect(res.status).toBe(421)
   })
 })
@@ -297,9 +298,9 @@ describe('/recap in the chat', () => {
   it('needs no token, and posts the office manager\'s line as a system message', async () => {
     await postEvent(office.server, { type: 'session_started', sessionId: 'recap-chat-1', project: 'demo' })
     await postEvent(office.server, { type: 'signal', sessionId: 'recap-chat-1', signals: [{ kind: 'push_done' }] })
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/recap' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: '/recap' })
     expect(res.status).toBe(200)
-    const { messages } = (await request(office.server.app).get('/chat')).body
+    const { messages } = (await getAuthed(office.server, '/chat')).body
     const last = messages[messages.length - 1]
     expect(last).toMatchObject({ sender: 'system', is_system: 1 })
     expect(last.text).toMatch(/^📋 Recap for today: 1 session · 0 agents hired, 0 clocked out · 0 tasks closed · 1 push · no incidents\./)
@@ -307,8 +308,8 @@ describe('/recap in the chat', () => {
   })
 
   it('/help lists it', async () => {
-    await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/help' })
-    const { messages } = (await request(office.server.app).get('/chat')).body
+    await postUi(office.server, '/chat', { sender: 'Boss', text: '/help' })
+    const { messages } = (await getAuthed(office.server, '/chat')).body
     expect(messages[messages.length - 1].text).toContain('/recap')
   })
 })

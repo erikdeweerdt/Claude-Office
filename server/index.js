@@ -96,34 +96,31 @@ const UI_DEV_PORT = readUiPort()
 // hook, the office scripts and A2A clients send it as
 // `Authorization: Bearer <token>`, and the office page gets it through the
 // link the server prints at start (see "The office link" below) and
-// presents it when it opens the WebSocket. Everything that acts *as an
-// agent*, answers for the person or destroys state needs it, and so does
-// conversation text; reads of what the office shows, a person's plain chat
-// line (POST /chat), the typing indicator and the chat-monitor pause toggle
-// stay open.
+// presents it when it opens the WebSocket. Nothing the office knows is
+// open: every route needs the token or the UI token (below), and so does the
+// WebSocket ("Every route needs a token", "The WebSocket"). Everything that
+// acts *as an agent*, answers for the person or destroys state needs the
+// token itself.
 //
-//   token required   POST /event, /chat/reply, /a2a, /chat/inbox/read,
-//                    /chat/seen, /chat/react, /chat/video-mode,
-//                    GET /permission/:id (the hook's long-poll),
-//                    and POST /chat for a destructive slash command (/clear)
-//   UI token or token  POST /permission/:id (answer a permission dialog) and
-//                    POST /settings — the two things the office page itself
-//                    may change; see UI_TOKEN below — and POST /chat with a
-//                    leading @<session> (queue a prompt for that session),
-//                    which also refuses the phone and a proxied page
-//                    (mayQueuePrompt)
-//   open             every GET, POST /chat (plain lines + read-only /status,
-//                    /agents, /help and the incident toggles), /chat/typing,
-//                    POST /chat/cron-state (the UI's pause button); the
-//                    WebSocket without the token (read-only, see below)
+//   token required   POST /event, /status, /chat/reply, /a2a,
+//                    /chat/inbox/read, /chat/seen, /chat/react,
+//                    /chat/video-mode, GET /permission/:id (the hook's
+//                    long-poll), POST /chat for a destructive slash command
+//                    (/clear), and the WebSocket
+//   UI token or token  every other route. Of those, POST /permission/:id
+//                    (answer a permission dialog) and POST /settings are the
+//                    two things the office page itself may change (see
+//                    UI_TOKEN below), and POST /chat with a leading
+//                    @<session> (queue a prompt for that session) also
+//                    refuses the phone and a proxied page (mayQueuePrompt)
+//   open             GET /health (counts and the version, which the openers
+//                    and the doctor need first), the built UI's static files,
+//                    and GET / while there is no built UI
 //
-// GET /roster and GET /agents do show each agent's task text and the names of
-// the configured MCP servers; that is the office's purpose, and anything on
-// this machine can already read ~/.claude/settings.json. GET /tasks shows each
-// session's task subjects the same way. Prompts, replies, transcript tails, a
-// permission dialog's command line and a task's description are conversation:
-// they go only to a caller with the token (GET /chat, GET /sessions,
-// GET /agents/:id, GET /permissions, GET /tasks, the WebSocket).
+// Some routes show more to the token than to the UI token: GET /chat's
+// prompt and reply rows, GET /sessions' last prompt and reply, GET /signals'
+// commands, GET /tasks' task descriptions (the office page gets the
+// conversation from its trusted WebSocket instead).
 //
 // The token is stable across restarts: a start reuses the one in the file
 // when the file is still safe to trust (readTokenFile), so a page that
@@ -341,27 +338,38 @@ function requireToken(req, res, next) {
   unauthorized(res, { error: 'Unauthorized' })
 }
 
+/** A 401 in the JSON-RPC envelope, for the A2A endpoint. */
+function unauthorizedRpc(req, res) {
+  unauthorized(res, { jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32001, message: 'Unauthorized: send the office auth token as Authorization: Bearer <token>' } })
+}
+
 /** Same, answering in the JSON-RPC envelope for the A2A endpoint. */
 function requireTokenRpc(req, res, next) {
   if (tokenAuthed(req)) return next()
-  unauthorized(res, { jsonrpc: '2.0', id: req.body?.id ?? null, error: { code: -32001, message: 'Unauthorized: send the office auth token as Authorization: Bearer <token>' } })
+  unauthorizedRpc(req, res)
 }
 
 // ---------------------------------------------------------------------------
 // Allowed origins
 //
 // The office UI is served from this server (PORT, 3334 by default: `npm run
-// build`, the packaged desktop app) or from the Vite dev server (UI_DEV_PORT,
-// 3333 by default), and browsers reach either as localhost, 127.0.0.1 or ::1
-// — the Origin header spells it whichever way the page was opened, so match
-// the loopback host rather than a fixed string. Anything else (other ports,
-// `null`, `file://`) is refused. 3333 stays allowed next to a configured
-// AGENT_OFFICE_UI_PORT: `npm run dev` ignores that variable and still opens
-// Vite on 3333 (vite.config.ts).
+// build`, the packaged desktop app) or, in dev mode, from the Vite dev server
+// (UI_DEV_PORT, 3333 by default), and browsers reach either as localhost,
+// 127.0.0.1 or ::1 — the Origin header spells it whichever way the page was
+// opened, so match the loopback host rather than a fixed string. Anything
+// else (other ports, `null`, `file://`) is refused. 3333 stays allowed next
+// to a configured AGENT_OFFICE_UI_PORT in dev mode: `npm run dev` ignores
+// that variable and still opens Vite on 3333 (vite.config.ts).
+//
+// Dev mode is `node server/index.js --dev` (what `npm run dev:all`,
+// start-office.sh and the desktop app's dev window run) or AGENT_OFFICE_DEV=1.
+// Why only then: any page served on the Vite port would otherwise be a
+// trusted origin, and outside development nothing of ours is served there.
 // ---------------------------------------------------------------------------
 
+const DEV_MODE = process.argv.slice(2).includes('--dev') || process.env.AGENT_OFFICE_DEV === '1'
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
-const ALLOWED_ORIGIN_PORTS = new Set([String(UI_DEV_PORT), '3333', String(PORT)])
+const ALLOWED_ORIGIN_PORTS = new Set([String(PORT), ...(DEV_MODE ? [String(UI_DEV_PORT), '3333'] : [])])
 
 // Opt-in: host names a local HTTPS proxy reaches this listener by —
 // `tailscale serve --https=443 http://127.0.0.1:3334` forwards the browser's
@@ -389,9 +397,9 @@ function isAllowedOrigin(origin) {
 // The origin allowlist keeps cross-origin browser requests out, but a
 // same-origin GET from a page the browser rebound to 127.0.0.1 carries no
 // Origin header (the Fetch spec adds Origin only to CORS-tainted or
-// non-GET/HEAD requests). Such a request would otherwise read every open GET
-// — the pending command lines on GET /permissions, cwds and titles on
-// GET /sessions, agent tasks on GET /agents. What it cannot forge is the Host
+// non-GET/HEAD requests). Every route but GET /health needs a token, which
+// such a page does not hold, but the guard does not rely on that (nor on the
+// token check catching every route ever added). What it cannot forge is the Host
 // header the browser sends: a rebinding page's Host is still its own domain.
 // So every request must name a loopback host (any port: Vite proxies as
 // localhost:3333, Electron loads 127.0.0.1:<port>); anything else is 421.
@@ -421,16 +429,17 @@ function isAllowedHost(hostHeader) {
 // The UI token — how the office page gets to answer a permission dialog
 //
 // Answering "Do you want to run this command?" for a Claude Code session
-// must not be open to any local process the way POST /chat is. The server
+// must not be open to any local process. The server
 // mints a second secret per process, UI_TOKEN, and hands it out in exactly
 // one place: the WebSocket snapshot of a *trusted* connection — one that
 // presented the file token at the handshake (see "The WebSocket" below).
 // The Origin check alone cannot do this: it keeps web pages on other origins
 // out, but a local process sends whatever Origin it likes. So nobody without
 // the file token can obtain the UI token. It lives in memory only, changes
-// on every restart, is compared in constant time, and opens only the
-// routes the page needs: POST /permission/:id, POST /settings and the
-// transcript on GET /agents/:id. The hook's long-poll that *learns* a
+// on every restart, is compared in constant time, and opens the routes the
+// page needs: every read ("Every route needs a token"), POST
+// /permission/:id, POST /settings and the transcript on GET /agents/:id,
+// never a route that needs the file token. The hook's long-poll that *learns* a
 // decision stays behind the file token, the loopback bind is unchanged,
 // nothing is ever auto-allowed, and when the server is down the hook prints
 // nothing and the terminal dialog is in charge.
@@ -455,15 +464,15 @@ function requireUi(req, res, next) {
 // ---------------------------------------------------------------------------
 // Remote hosts — the loopback listener reached through an HTTPS proxy name
 //
-// On loopback the open routes (GET /agents, /sessions, /tasks, POST /chat, ...)
-// are open to any local process by design. Behind `tailscale serve` every
-// request also arrives from 127.0.0.1, but "local" would then mean every
-// device the tailnet lets reach this machine. So a request whose Host is an
-// AGENT_OFFICE_ALLOWED_HOSTS name (not a loopback name) needs the office
-// token or the UI token as a bearer for everything but the built UI's static
-// files, and its WebSocket needs the office token (no read-only tier: that
-// still carries agent tasks and status lines). The office page sends the
-// header itself when it was served that way (src/officeAuth.ts).
+// Behind `tailscale serve` every request also arrives from 127.0.0.1, but
+// "local" would then mean every device the tailnet lets reach this machine.
+// So a request whose Host is an AGENT_OFFICE_ALLOWED_HOSTS name (not a
+// loopback name) is held to a stricter rule than "Every route needs a token",
+// before the body is even parsed: the office token or the UI token as a
+// bearer (no request signature: that is the hook's, on this machine) for
+// everything but the built UI's static files, GET /health included, and its
+// WebSocket needs the office token like every other. The office page sends
+// the header itself (src/officeAuth.ts).
 //
 // Tailscale Funnel would put the proxy on the internet. `tailscale serve`
 // marks a Funnel request with `Tailscale-Funnel-Request: ?1` and strips any
@@ -541,9 +550,10 @@ function remoteAuthed(req) {
 
 const UI_DIR = process.env.AGENT_OFFICE_UI_DIR || join(__dirname, '..', 'dist')
 const UI_AVAILABLE = existsSync(join(UI_DIR, 'index.html'))
-// The built UI's files alone, for a request through a proxy name without a
-// token (see "Remote hosts"): what it does not hold falls to a 401, never to a route
-const remoteStatic = UI_AVAILABLE ? express.static(UI_DIR, { dotfiles: 'ignore', redirect: false }) : null
+// The built UI's files alone, for a request without a token (see "Every
+// route needs a token" and "Remote hosts"): what it does not hold falls to a
+// 401, never to a route
+const uiStatic = UI_AVAILABLE ? express.static(UI_DIR, { dotfiles: 'ignore', redirect: false }) : null
 
 // ---------------------------------------------------------------------------
 // office.config.json
@@ -1523,7 +1533,7 @@ function clampCount(val, max = Number.MAX_SAFE_INTEGER) {
 //   summary  the first 200 characters (default)
 //   full     the whole 2000-character clamp
 // The file is written by POST /settings (UI token or token) and read at
-// startup; GET /settings is open.
+// startup; GET /settings needs the UI token or the token, like every route.
 //
 // answerPermissions (default true) says whether a Claude Code permission
 // dialog may be answered from the office (server/permissions.js). The hook
@@ -1866,8 +1876,8 @@ app.use((req, res, next) => {
   if (!isRemoteRequest(req)) return next()
   if (remoteAuthed(req)) return next()
   // Only the built UI's files go without a token; anything they do not hold is a 401
-  if (remoteStatic && (req.method === 'GET' || req.method === 'HEAD')) {
-    return remoteStatic(req, res, () => unauthorized(res, { error: 'Unauthorized: this office answers its proxy name only with a token' }))
+  if (uiStatic && (req.method === 'GET' || req.method === 'HEAD')) {
+    return uiStatic(req, res, () => unauthorized(res, { error: 'Unauthorized: this office answers its proxy name only with a token' }))
   }
   unauthorized(res, { error: 'Unauthorized: this office answers its proxy name only with a token' })
 })
@@ -1892,6 +1902,54 @@ app.use((req, res, next) => {
 })
 
 app.options('*', (_req, res) => res.sendStatus(204))
+
+// ---------------------------------------------------------------------------
+// Every route needs a token
+//
+// Nothing the office knows is open on loopback: every route, the ones
+// server/status.js, permissions.js, sessions.js, tasks.js and health.js mount
+// included, needs the office token (bearer or a valid request signature) or
+// the UI token. One middleware in front of every route does it, so a route
+// added later is covered without asking. OPEN_ROUTES is the whole list of
+// exceptions, plus the built UI's static files (the page has to load before
+// it can present the token it was handed):
+//
+//   GET /health   counts and the version, nothing about the work; `npm run
+//                 open`, the desktop app, start-office.sh and `npm run doctor`
+//                 ask it before they hold or trust a token (its challenge
+//                 proof is how they tell this office from a port squatter)
+//   GET /         only while there is no built UI: the 404 that says to
+//                 build it, standing in for the page
+//
+// This is only the floor. A route that needs more keeps its own guard
+// (requireToken: the UI token never passes it), and what a route shows can
+// still depend on which credential came (GET /chat's transcript rows need
+// the office token). The preflight above answers before this: a browser
+// sends no Authorization header on an OPTIONS request.
+// ---------------------------------------------------------------------------
+
+/** Method and path of the routes anyone on loopback may call (Express answers HEAD with the GET route). */
+const OPEN_ROUTES = new Set(['GET /health', 'HEAD /health', ...(UI_AVAILABLE ? [] : ['GET /', 'HEAD /'])])
+
+/** True for a request to one of OPEN_ROUTES. */
+function isOpenRoute(req) {
+  return OPEN_ROUTES.has(`${req.method} ${req.path}`)
+}
+
+/** The office page (the UI token from its snapshot) or a token holder (bearer or a valid signature). */
+function officeAuthed(req) {
+  return uiTokenMatches(bearerToken(req)) || tokenAuthed(req)
+}
+
+app.use((req, res, next) => {
+  if (isOpenRoute(req) || officeAuthed(req)) return next()
+  // A2A clients expect their 401 in the JSON-RPC envelope, as /a2a itself answers it
+  if (req.method === 'POST' && req.path === '/a2a') return unauthorizedRpc(req, res)
+  const refuse = () => unauthorized(res, { error: 'Unauthorized' })
+  // Only the built UI's files go without a token; anything they do not hold is a 401
+  if (uiStatic && (req.method === 'GET' || req.method === 'HEAD')) return uiStatic(req, res, refuse)
+  refuse()
+})
 
 // The end-of-day recap (server/recap.js): per-day counts in chat.db, noted
 // from processEvent, relaySignals, the incident commands and POST /status
@@ -2007,7 +2065,8 @@ function registryStatusChanged(session, before, after, entry, t) {
 
 // The task board (server/tasks.js): each known session's task list, read from
 // ~/.claude/tasks/<session id>/ and broadcast as `task_board` when it changes.
-// GET /tasks is open; the task descriptions on it need the office token.
+// GET /tasks needs a token like every route; the task descriptions on it need
+// the office token itself.
 // Started with the server, like the registry roster.
 const tasks = mountTasks(app, {
   sessions,
@@ -2023,8 +2082,8 @@ const tasks = mountTasks(app, {
  * office.config.json (the file's fields over the defaults; `configFile` is
  * the path that was read, or null when there is none and `boss` is all
  * defaults, so the page keeps its bundled values then) and the version.
- * Open, like GET /health: nothing here that http://127.0.0.1:<port>/ does
- * not already show.
+ * Not open: the page asks with the office token it was handed before it
+ * renders, and renders with its bundled values without one.
  */
 app.get('/config', (_req, res) => {
   const { config, file } = loadOfficeConfig(CONFIG_DIR)
@@ -2340,8 +2399,8 @@ function handleSlashCommand(cmd) {
 }
 
 // Slash commands that destroy state need the office token. POST /chat itself
-// is open because the office UI (a person typing) has no token — but so does
-// any other local process, and it must not be able to truncate the chat.
+// takes the UI token, because that is what the office UI (a person typing)
+// holds, and the page must not be able to truncate the chat with it.
 const PRIVILEGED_COMMANDS = new Set(['/clear'])
 
 // ---------------------------------------------------------------------------
@@ -2476,8 +2535,8 @@ function queuePromptFromChat(req, res, { sender, text, mention, found }) {
 
 /**
  * POST /chat — receives a message typed in the office Slack panel
- * No auth required for a plain line or a read-only slash command (comes from
- * the UI, not hooks); a privileged command (/clear) needs the bearer token.
+ * The UI token or the token (like every route) for a plain line or a
+ * read-only slash command; a privileged command (/clear) needs the token itself.
  */
 app.post('/chat', (req, res) => {
   const { sender, text } = req.body ?? {}
@@ -2879,7 +2938,7 @@ function inspectMain(session, { withText }) {
  * completed grace window still answers; anything else is a 404.
  */
 app.get('/agents/:id', (req, res) => {
-  // The route stays open; a missing or wrong token only means no conversation text
+  // Reached with the UI token or the token (a request signature alone is not enough for the text)
   const supplied = bearerToken(req)
   const withText = tokenMatches(supplied) || uiTokenMatches(supplied)
   const ref = req.params.id
@@ -2910,7 +2969,7 @@ app.get('/sessions', (req, res) => {
 /**
  * GET /signals?since=<ms>&sessionId=<id> — the last signals (see Signals),
  * oldest first: those after `since` (a timestamp, exclusive), from one
- * session's ring when sessionId names one. Open like GET /sessions; the
+ * session's ring when sessionId names one. A token like GET /sessions; the
  * command each came from, and the output it printed (`error`, `detail`),
  * only for a caller with the office token (readOnlySignal).
  */
@@ -2926,8 +2985,8 @@ app.get('/signals', (req, res) => {
 /**
  * GET /recap?date=YYYY-MM-DD — one day's counts from server/recap.js
  * (default: today, in the server's local time). Numbers only — no session,
- * agent or task names, no text — so it stays open like the other read-only
- * GETs. A day with nothing noted answers zeros.
+ * agent or task names, no text, but behind a token like every route. A day
+ * with nothing noted answers zeros.
  */
 app.get('/recap', (req, res) => {
   const date = req.query.date === undefined ? localDate(Date.now()) : req.query.date
@@ -3196,8 +3255,8 @@ app.get('/chat/cron-state', (_req, res) => {
   }
 })
 
-// Open on purpose: the office UI's pause button posts here with no token, and
-// all it can do is flip the chat monitor's `paused` flag.
+// The UI token is enough: the office UI's pause button posts here, and all it
+// can do is flip the chat monitor's `paused` flag.
 app.post('/chat/cron-state', (req, res) => {
   try {
     let state = {}
@@ -4020,7 +4079,7 @@ app.use(jsonErrorHandler)
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// The WebSocket — trusted with the file token, read-only without it
+// The WebSocket: the file token or nothing
 //
 // The Origin check keeps web pages on other origins out, but it cannot tell
 // the office page from another local process: anything on this machine can
@@ -4035,15 +4094,19 @@ app.use(jsonErrorHandler)
 // echoed back. src/officeToken.ts builds the same list.
 //
 // A connection that presents the token is trusted: the full snapshot, the
-// UI token, every broadcast as is. Any other connection — no token, a wrong
-// one — is not refused: the office stays viewable read-only (a bare
-// bookmark, a second browser), with no UI token and no conversation text.
-// redactForReadOnly says what that view leaves out. Each connection is told
-// which it is, first thing: { type: 'auth', trusted }.
+// UI token, every broadcast as is, and { type: 'auth', trusted: true } first
+// thing. Any other connection (no token, a wrong one) is closed with 1008
+// and WS_TOKEN_REQUIRED as the reason before it is sent anything: a bare
+// bookmark or a second browser gets no office at all, and the page tells
+// that close apart from a server that is down (src/hooks/useAgentSocket.ts).
+// redactForReadOnly, the view such a connection used to get, is now only the
+// first step of the LAN tier (redactForLan).
 // ---------------------------------------------------------------------------
 
 const WS_PROTOCOL = 'agent-office'
 const WS_TOKEN_PROTOCOL_PREFIX = 'agent-office.token.'
+/** The close reason (with code 1008) for a connection without the office token; src/officeToken.ts has the same string. */
+const WS_TOKEN_REQUIRED = 'Office token required'
 
 /** The token a WebSocket handshake offered as a subprotocol, or ''. */
 function wsTokenFrom(req) {
@@ -4126,7 +4189,11 @@ function redactForReadOnly(payload) {
   }
 }
 
-/** Connections that presented the file token (membership dies with the socket). */
+/**
+ * Connections that presented the file token (membership dies with the
+ * socket). Every open loopback connection is one; broadcast still checks,
+ * so a socket that is not can never be sent more than redactForReadOnly leaves.
+ */
 const trustedClients = new WeakSet()
 
 const httpServer = createServer(app)
@@ -4155,21 +4222,22 @@ wss.on('connection', (ws, req) => {
     return
   }
 
-  const trusted = tokenMatches(wsTokenFrom(req))
-  // Through a proxy name the office token is required: no read-only tier (see "Remote hosts")
-  if (!trusted && isRemoteRequest(req)) {
-    console.warn(`[ws] Rejected a proxied connection (Host ${req.headers.host}) without the office token`)
-    ws.close(1008, 'Office token required')
+  // No read-only tier: without the office token the connection is closed
+  // before it is sent anything (see "The WebSocket")
+  if (!tokenMatches(wsTokenFrom(req))) {
+    const how = isRemoteRequest(req) ? `a proxied connection (Host ${req.headers.host})` : `a connection from ${req.socket.remoteAddress ?? 'unknown'}`
+    console.warn(`[ws] Rejected ${how} without the office token`)
+    ws.close(1008, WS_TOKEN_REQUIRED)
     return
   }
-  if (trusted) trustedClients.add(ws)
+  trustedClients.add(ws)
   const ip = req.socket.remoteAddress ?? 'unknown'
-  console.log(`[ws] Client connected from ${ip}, ${trusted ? 'trusted' : 'read-only (no office token)'} (total: ${wss.clients.size})`)
+  console.log(`[ws] Client connected from ${ip}, trusted (total: ${wss.clients.size})`)
 
   // First: what this connection may see, so the page can say so
-  ws.send(JSON.stringify({ type: 'auth', trusted }))
+  ws.send(JSON.stringify({ type: 'auth', trusted: true }))
   // Then the current state
-  ws.send(JSON.stringify(buildSnapshot(trusted)))
+  ws.send(JSON.stringify(buildSnapshot(true)))
 
   ws.on('message', data => onClientInteraction(ws, data, 'office'))
 
@@ -4186,10 +4254,11 @@ wss.on('connection', (ws, req) => {
  * The snapshot a connection starts from: the agents to draw (not MCP
  * transients, not agents in their completed grace window — a client seats
  * every entry, and nothing would ever walk those out), sessions, meters,
- * health, pending permissions, signals and task boards. A read-only
- * connection gets the same office without the conversation
- * (redactForReadOnly's rules) and no UI token; the LAN tier strips this
- * further (redactForLan).
+ * health, pending permissions, signals and task boards. Untrusted, it is
+ * the same office without the conversation (redactForReadOnly's rules) and
+ * no UI token: what the watch-only LAN tier starts from before it strips
+ * further (redactForLan). No loopback connection gets that: it is trusted
+ * or closed.
  * @param {boolean} trusted the connection presented the office token
  * @returns {object}
  */
@@ -4833,7 +4902,8 @@ function printLanBanner({ link, full, fingerprint, certReused, certReason }) {
 /**
  * Broadcast a JSON message to all connected WebSocket clients: trusted ones
  * (and, in full mode, the phones that presented the phone secret) get the
- * payload as is, read-only ones what redactForReadOnly leaves of it,
+ * payload as is, any other loopback socket (none stays open: see
+ * trustedClients) what redactForReadOnly leaves of it,
  * watch-only LAN viewers what redactForLan leaves. Each variant is serialised once, the
  * read-only and LAN ones only when such a client is connected. A null
  * payload (processEvent had nothing to say) is skipped rather than sent as
@@ -5029,7 +5099,8 @@ export function start({ port = PORT, host = readHost() } = {}) {
     const linkHost = address && typeof address === 'object' && address.family === 'IPv6' ? `[${address.address}]` : '127.0.0.1'
     const base = UI_AVAILABLE ? `http://${linkHost}:${bound}` : `http://127.0.0.1:${UI_DEV_PORT}`
     console.log(`  Agent Office: ${officeLink(base)}${UI_AVAILABLE ? '' : '  (the Vite dev server)'}`)
-    console.log('  Open that link once per browser (or run `npm run open`); a bare address shows the office read-only.')
+    if (!UI_AVAILABLE && !DEV_MODE) console.log('  Not in dev mode: the Vite page is refused until the server runs with --dev (npm run dev:all) or AGENT_OFFICE_DEV=1.')
+    console.log('  Open that link once per browser (or run `npm run open`); a bare address gets nothing from the office.')
     console.log()
 
     // Phone mode (opt-in): the LAN listener — watch-only over plain HTTP, or
@@ -5080,6 +5151,8 @@ export {
   readTokenFile,
   WS_PROTOCOL,
   WS_TOKEN_PROTOCOL_PREFIX,
+  WS_TOKEN_REQUIRED,
+  buildSnapshot,
   redactForReadOnly,
   redactForLan,
   LAN_EVENT_RULES,
@@ -5096,6 +5169,7 @@ export {
   promptQueue,
   PORT,
   UI_DEV_PORT,
+  DEV_MODE,
   CONFIG_DIR,
   isAllowedOrigin,
   UI_DIR,

@@ -215,7 +215,6 @@
       "sessions_other": "세션 {count}개",
       "notHooked": "{count}개 훅 없음",
       "needYou_other": "{count}개 확인 필요",
-      "readOnlyHint": "읽기 전용: 이 페이지에 사무실 토큰이 없거나 오래된 토큰이라, 서버가 프롬프트·답변·명령줄 없이\n사무실을 보여 주고 권한 요청은 터미널에서 답해야 해요.\n서버가 시작할 때 출력한 링크를 열거나, 체크아웃에서 {command}을(를) 실행하세요:\n토큰이 담긴 사무실이 열리고, 이 브라우저가 토큰을 기억해요.",
       "connection": {
         "connecting": "연결 중…",
         "online": "온라인",

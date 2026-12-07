@@ -5,6 +5,10 @@ import json, os, sys, urllib.request
 STATE_DIR = os.environ.get("AGENT_OFFICE_HOME") or os.path.expanduser("~/.agent-office")
 SERVER = "http://127.0.0.1:" + os.environ.get("AGENT_OFFICE_PORT", "3334")
 state_path = os.path.join(STATE_DIR, "chat-poll-state")
+# The office token (written by the server once it is up, the same file the
+# hook reads): every route but /health needs it. Sent from this process's
+# memory, never on a command line.
+TOKEN_FILE = os.path.join(STATE_DIR, "auth-token")
 
 try:
     with open(state_path) as f:
@@ -15,18 +19,28 @@ except:
 if state.get("paused"):
     sys.exit(0)
 
+headers = {}
 try:
-    resp = urllib.request.urlopen(SERVER + "/chat", timeout=5)
+    with open(TOKEN_FILE) as f:
+        headers["Authorization"] = "Bearer " + f.read().strip()
+except OSError:
+    pass
+
+try:
+    resp = urllib.request.urlopen(urllib.request.Request(SERVER + "/chat", headers=headers), timeout=5)
     msgs = json.loads(resp.read().decode())["messages"]
 except:
     sys.exit(0)
 
 last_ts = state.get("last_seen_timestamp", 0)
 # Only messages a person typed: role 'default', not system, not directed at an
-# agent, not a slash command (replies and announcements carry an agent role)
+# agent, not a slash command, not a session transcript row (msg_type prompt /
+# reply, which GET /chat returns to the token; replies and announcements carry
+# an agent role)
 new_msgs = [m for m in msgs if m["timestamp"] > last_ts
             and m.get("role", "default") == "default" and not m.get("is_system")
-            and not m.get("recipient") and not m.get("text", "").lstrip().startswith("/")]
+            and not m.get("recipient") and m.get("msg_type") not in ("prompt", "reply")
+            and not m.get("text", "").lstrip().startswith("/")]
 
 if new_msgs:
     for m in new_msgs:

@@ -10,14 +10,14 @@
  *   language           GET /settings · POST /settings (UI token): the office's
  *                      language (src/i18n.ts shows the page in it); also
  *                      kept current by the WebSocket (noteServerLanguage)
- *   aiPaused           GET /chat/cron-state · POST /chat/cron-state (open
- *                      route: the chat monitor's pause file, "AI On / Off")
+ *   aiPaused           GET /chat/cron-state · POST /chat/cron-state (the UI
+ *                      token: the chat monitor's pause file, "AI On / Off")
  *
- * Every request carries officeAuthHeaders() (src/officeAuth.ts): through a
- * proxy (Tailscale, phone mode) the server wants the token in a header.
+ * Every request carries officeAuthHeaders() (src/officeAuth.ts): the server
+ * wants a token on every route but /health (the phone secret on the phone).
  * The UI token comes from the WebSocket snapshot of a page that holds the
- * office token (src/permissions.ts), so a read-only page cannot change the
- * first two — the server would refuse — and the panel disables them. Every
+ * office token (src/permissions.ts), so a page the server refused cannot
+ * change the first two (nor read any of them), and the panel disables them. Every
  * change is optimistic and put back if the server says no.
  */
 

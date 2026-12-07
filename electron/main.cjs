@@ -67,7 +67,7 @@ const SERVER_ENTRY = path.join(__dirname, '..', 'server', 'index.js')
 // The office token: the server child inherits this environment, so it keeps
 // its auth-token in the same runtime dir. The window loads the office with
 // the token in the URL fragment (helpers.cjs, "The office link"); without it
-// the page would show the office read-only.
+// the page would get nothing from the server.
 const TOKEN_FILE = path.join(runtimeDirFromEnv(process.env), 'auth-token')
 const REDIRECT_FILE = path.join(runtimeDirFromEnv(process.env), 'open-office.html')
 
@@ -200,9 +200,12 @@ function startServer() {
   const env = { ...process.env, AGENT_OFFICE_PORT: String(SERVER_PORT) }
   if (packaged) env.ELECTRON_RUN_AS_NODE = '1'
 
-  console.log(`[main] Spawning server: ${command} ${SERVER_ENTRY} (port ${SERVER_PORT})`)
+  // Dev: the window loads the Vite dev server, whose origin the server lets
+  // in only in dev mode (--dev). The packaged window loads the server itself.
+  const args = packaged ? [SERVER_ENTRY] : [SERVER_ENTRY, '--dev']
+  console.log(`[main] Spawning server: ${command} ${args.join(' ')} (port ${SERVER_PORT})`)
 
-  const child = server.adopt(spawn(command, [SERVER_ENTRY], {
+  const child = server.adopt(spawn(command, args, {
     stdio: 'pipe',
     env,
   }))
@@ -379,7 +382,7 @@ function toggleWindow() {
 /**
  * The same office in the default browser, with the token: through the
  * redirect page in the runtime dir, so the token is never on an opener's
- * command line (helpers.cjs). Without a token, the bare (read-only) page.
+ * command line (helpers.cjs). Without a token, the bare page (which then says to open the link).
  */
 /**
  * Whether the server answering on SERVER_PORT holds `token`: it must answer
@@ -401,7 +404,7 @@ async function serverHoldsToken(token) {
 async function openInBrowser() {
   let token = readOfficeToken(TOKEN_FILE)
   if (token && !(await serverHoldsToken(token))) {
-    console.warn(`[main] The server on port ${SERVER_PORT} could not prove it holds the office token: opening the read-only page`)
+    console.warn(`[main] The server on port ${SERVER_PORT} could not prove it holds the office token: opening the bare page`)
     token = null
   }
   if (!token) {
@@ -776,11 +779,11 @@ async function createWindow() {
   // way with the office token in the fragment, read now that the server has
   // answered /health (it writes the file before it answers anything).
   // The token goes into the page only once the server on the port has
-  // proved it holds it (serverHoldsToken): otherwise read-only
+  // proved it holds it (serverHoldsToken): otherwise the bare page, which the server gives nothing
   let token = readOfficeToken(TOKEN_FILE)
-  if (!token) console.warn(`[main] No office token in ${TOKEN_FILE}: the office is shown read-only`)
+  if (!token) console.warn(`[main] No office token in ${TOKEN_FILE}: the page gets no office data`)
   else if (!(await serverHoldsToken(token))) {
-    console.warn(`[main] The server on port ${SERVER_PORT} could not prove it holds the office token: the office is shown read-only`)
+    console.warn(`[main] The server on port ${SERVER_PORT} could not prove it holds the office token: the page gets no office data`)
     token = null
   }
   if (!win || win.isDestroyed()) return
@@ -803,6 +806,8 @@ function createTrayIcon() {
   try {
     tray = createTray({
       serverUrl: SERVER_URL,
+      // Read at every poll: the file outlives a server restart, and a rotation is picked up
+      getToken: () => readOfficeToken(TOKEN_FILE),
       getState: menuState,
       actions: {
         ...menuActions,

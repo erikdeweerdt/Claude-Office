@@ -600,12 +600,15 @@ describe('AGENT_OFFICE_ALLOWED_HOSTS: the loopback guard behind tailscale serve'
     expect((await request(app).post('/chat').set('Host', NAME).set('Origin', ORIGIN).set('Authorization', `Bearer ${office.server.UI_TOKEN}`).send({ sender: 'x', text: 'hi' })).status).toBe(200)
   })
 
-  it('loopback is unchanged: the open routes stay open there', async () => {
+  it('loopback keeps its own rule: GET /health open, every other route with the UI token or the token', async () => {
     const app = office.server.app
-    for (const path of ['/health', '/agents', '/sessions', '/roster', '/config', '/tasks']) {
-      expect((await request(app).get(path)).status, path).toBe(200)
+    expect((await request(app).get('/health')).status).toBe(200)
+    for (const path of ['/agents', '/sessions', '/roster', '/config', '/tasks']) {
+      expect((await request(app).get(path)).status, path).toBe(401)
+      expect((await request(app).get(path).set('Authorization', `Bearer ${office.server.UI_TOKEN}`)).status, path).toBe(200)
     }
-    expect((await request(app).post('/chat/typing').send({ sender: 'x' })).status).toBe(200)
+    expect((await request(app).post('/chat/typing').send({ sender: 'x' })).status).toBe(401)
+    expect((await request(app).post('/chat/typing').set('Authorization', `Bearer ${office.server.UI_TOKEN}`).send({ sender: 'x' })).status).toBe(200)
   })
 
   it('a loopback Host through the proxy is still remote: serve\'s forwarding headers mark it', async () => {
@@ -660,7 +663,7 @@ describe('AGENT_OFFICE_ALLOWED_HOSTS: the loopback guard behind tailscale serve'
     }
   })
 
-  it('the WebSocket through the proxy name needs the office token; no read-only tier there', async () => {
+  it('the WebSocket through the proxy name needs the office token, as on loopback', async () => {
     const url = `ws://127.0.0.1:${port}/ws`
     const headers = { Host: NAME, Origin: ORIGIN }
     expect((await openWs(url, ['agent-office'], headers)).code).toBe(1008)
@@ -672,9 +675,7 @@ describe('AGENT_OFFICE_ALLOWED_HOSTS: the loopback guard behind tailscale serve'
     trusted.ws.terminate()
     expect((await openWs(url, ['agent-office'], { Host: 'evil.ts.net' })).code).toBe(1008)
     expect((await openWs(url, officeProtocols(office.server), { Host: NAME, Origin: 'https://evil.ts.net' })).code).toBe(1008)
-    // Loopback keeps its read-only tier
-    const local = (await openWs(url, ['agent-office'])).client!
-    expect(local.messages[0]).toEqual({ type: 'auth', trusted: false })
-    local.ws.terminate()
+    // Loopback has no read-only tier either
+    expect((await openWs(url, ['agent-office'])).code).toBe(1008)
   })
 })

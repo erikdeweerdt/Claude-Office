@@ -19,7 +19,7 @@ import {
   createPromptQueue, mentionName, mentionSlug, parseMention, resolveMention, wellFormed,
   MAX_PROMPT_LEN, MAX_QUEUED_PER_SESSION, PROMPT_TTL_MS,
 } from '../server/prompt-queue.js'
-import { listen, loadOffice, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, getUi, listen, loadOffice, postEvent, removeOffice, type Office } from './helpers'
 
 // ---------------------------------------------------------------------------
 // server/prompt-queue.js
@@ -139,8 +139,8 @@ describe('POST /chat @<session>: queuing a prompt', () => {
     if (token) req.set('Authorization', `Bearer ${token}`)
     return req.send({ sender: 'Boss', text })
   }
-  /** GET /chat as a token-less local process sees it. */
-  const openChat = async () => JSON.stringify((await request(office.server.app).get('/chat')).body)
+  /** GET /chat as a reader without the office token sees it (the UI token: no transcript rows). */
+  const openChat = async () => JSON.stringify((await getUi(office.server, '/chat')).body)
 
   beforeAll(async () => {
     office = await loadOffice()
@@ -149,25 +149,28 @@ describe('POST /chat @<session>: queuing a prompt', () => {
   afterAll(() => removeOffice(office))
 
   it('sessions carry the name the @-autocomplete offers', async () => {
-    const res = await request(office.server.app).get('/sessions')
+    const res = await getAuthed(office.server, '/sessions')
     expect(res.body.sessions.find((s: { id: string }) => s.id === SID)).toMatchObject({ mention: 'alpha' })
   })
 
-  it('without a token: refused (401), nothing queued, the prompt text kept out of the chat, a line says why', async () => {
+  it('without a token: refused (401) before the route, nothing queued, the prompt text kept out of the chat', async () => {
     const res = await chat('@alpha delete the database')
     expect(res.status).toBe(401)
+    expect(res.body).toEqual({ error: 'Unauthorized' })
     expect(office.server.promptQueue.list(SID)).toEqual([])
     expect(existsSync(join(office.server.PROMPT_QUEUE_DIR, SID))).toBe(false)
-    const text = await openChat()
+    const text = JSON.stringify((await getAuthed(office.server, '/chat')).body)
     expect(text).not.toContain('delete the database')
-    expect(text).toContain('Only the office page on this Mac can queue a prompt for alpha')
   })
 
-  it('with the UI token through a proxy (a forwarding header) or a wrong token: refused', async () => {
+  it('with the UI token through a proxy (a forwarding header) or a wrong token: refused; the proxied page is told why', async () => {
     const proxied = await request(office.server.app).post('/chat').set('Authorization', `Bearer ${office.server.UI_TOKEN}`).set('X-Forwarded-For', '100.64.0.2').send({ sender: 'Boss', text: '@alpha via the proxy' })
     expect(proxied.status).toBe(401)
     expect((await chat('@alpha wrong token', 'nope')).status).toBe(401)
     expect(office.server.promptQueue.list(SID)).toEqual([])
+    const text = await openChat()
+    expect(text).not.toContain('via the proxy')
+    expect(text).toContain('Only the office page on this Mac can queue a prompt for alpha')
   })
 
   it('with the UI token: queued, the marker is there, the line is a transcript row (hidden without the token), a system line says when it lands', async () => {
@@ -238,7 +241,7 @@ describe('POST /chat @<session>: queuing a prompt', () => {
   })
 
   it('an @-mention that names no session is an ordinary chat line', async () => {
-    const res = await chat('@claude what is the weather')
+    const res = await chat('@claude what is the weather', office.server.UI_TOKEN)
     expect(res.status).toBe(200)
     expect(await openChat()).toContain('@claude what is the weather')
   })

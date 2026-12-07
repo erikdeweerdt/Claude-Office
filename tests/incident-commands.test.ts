@@ -5,10 +5,9 @@
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import request from 'supertest'
 import WebSocket from 'ws'
 import { readdirSync } from 'node:fs'
-import { listen, loadOffice, removeOffice, type Office } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, postUi, removeOffice, type Office } from './helpers'
 
 type Message = Record<string, any>
 
@@ -17,9 +16,9 @@ interface Client {
   next: (pred?: (m: Message) => boolean) => Promise<Message>
 }
 
-function connect(url: string): Promise<Client> {
+function connect(url: string, protocols: string[]): Promise<Client> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(url, protocols)
     const queue: Message[] = []
     const waiters: Array<{ pred: (m: Message) => boolean; resolve: (m: Message) => void }> = []
     ws.on('message', raw => {
@@ -57,13 +56,13 @@ describe('POST /chat — /incident and /all-clear', () => {
   })
 
   it('/incident broadcasts variant_change=incident to every client and answers with a system line', async () => {
-    const a = await connect(url)
-    const b = await connect(url)
+    const a = await connect(url, officeProtocols(office.server))
+    const b = await connect(url, officeProtocols(office.server))
     clients.push(a.ws, b.ws)
     await a.next(m => m.type === 'snapshot')
     await b.next(m => m.type === 'snapshot')
 
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/incident' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: '/incident' })
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ ok: true })
 
@@ -79,16 +78,16 @@ describe('POST /chat — /incident and /all-clear', () => {
       expect(sys).toMatchObject({ isSystem: true, text: expect.stringContaining('INCIDENT DECLARED') })
     }
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     expect(chat.body.messages.at(-1)).toMatchObject({ sender: 'system', is_system: 1, text: expect.stringContaining('INCIDENT DECLARED') })
   })
 
   it('/all-clear broadcasts variant_change=none and answers with the all-clear line', async () => {
-    const a = await connect(url)
+    const a = await connect(url, officeProtocols(office.server))
     clients.push(a.ws)
     await a.next(m => m.type === 'snapshot')
 
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/all-clear' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: '/all-clear' })
     expect(res.status).toBe(200)
 
     const change = await a.next(m => m.type === 'variant_change')
@@ -98,8 +97,8 @@ describe('POST /chat — /incident and /all-clear', () => {
   })
 
   it('/help lists both commands', async () => {
-    await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/help' })
-    const chat = await request(office.server.app).get('/chat')
+    await postUi(office.server, '/chat', { sender: 'Boss', text: '/help' })
+    const chat = await getAuthed(office.server, '/chat')
     const help = chat.body.messages.at(-1).text as string
     expect(help).toContain('/incident')
     expect(help).toContain('/all-clear')
@@ -109,9 +108,9 @@ describe('POST /chat — /incident and /all-clear', () => {
     // Only the usual runtime files: no incident state file appears after the commands above
     const files = readdirSync(office.dir)
     expect(files.some(f => /incident|variant/i.test(f))).toBe(false)
-    const status = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/status' })
+    const status = await postUi(office.server, '/chat', { sender: 'Boss', text: '/status' })
     expect(status.status).toBe(200)
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     expect(chat.body.messages.at(-1).text).toContain('0 agents active')
   })
 })

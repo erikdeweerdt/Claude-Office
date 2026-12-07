@@ -225,10 +225,10 @@ describe('what the full-mode page presents', () => {
   })
 
   it('officeAuthHeaders off the full-mode page never sends the phone secret', () => {
-    for (const loc of [WATCH, LOOPBACK]) {
-      expect(officeAuthHeaders({ loc, uiToken: UI, officeToken: TOKEN, phoneSecret: SECRET })).toEqual({})
+    expect(officeAuthHeaders({ loc: WATCH, uiToken: UI, officeToken: TOKEN, phoneSecret: SECRET })).toEqual({})
+    for (const loc of [LOOPBACK, PROXIED]) {
+      expect(officeAuthHeaders({ loc, uiToken: UI, officeToken: TOKEN, phoneSecret: SECRET })).toEqual({ Authorization: `Bearer ${UI}` })
     }
-    expect(officeAuthHeaders({ loc: PROXIED, uiToken: UI, officeToken: TOKEN, phoneSecret: SECRET })).toEqual({ Authorization: `Bearer ${UI}` })
   })
 
   it('the plain-HTTP rule for the office token is as it was', () => {

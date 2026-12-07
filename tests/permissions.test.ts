@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, officeProtocols, postAuthed, postEvent, removeOffice, type Office, type OfficeServer } from './helpers'
+import { getAuthed, getSigned, getUi, listen, loadOffice, officeProtocols, postAuthed, postEvent, removeOffice, type Office, type OfficeServer } from './helpers'
 import {
   DENY_MESSAGE, PERMISSION_WAIT_MAX_MS, PERMISSION_WAIT_MS, createPermissionStore, sanitiseSuggestions,
 } from '../server/permissions.js'
@@ -57,7 +57,7 @@ const decide = (server: OfficeServer, id: string, decision: string, token = serv
   request(server.app).post(`/permission/${id}`).set('Authorization', `Bearer ${token}`).send({ decision })
 
 const pendingIds = async (server: OfficeServer) =>
-  ((await request(server.app).get('/permissions')).body.permissions as Array<{ id: string }>).map(p => p.id)
+  ((await getAuthed(server, '/permissions')).body.permissions as Array<{ id: string }>).map(p => p.id)
 
 describe('the pure parts', () => {
   it('sanitiseSuggestions keeps the PermissionUpdate shape (rules[] included) but bounds count, depth and sizes', () => {
@@ -149,8 +149,8 @@ describe('POST /event creates a pending permission', () => {
     expect(res.body).toEqual({ ok: true, permissionId: expect.stringMatching(/^[0-9a-f]{16}$/), wait: { pollMs: 20_000, deadline: expect.any(Number) } })
     const id = res.body.permissionId as string
 
-    // Open: what the hand shows on GET /sessions, not the command line or the suggestions
-    const open = await request(office.server.app).get('/permissions')
+    // Without a bearer (a request signature): what the hand shows on GET /sessions, not the command line or the suggestions
+    const open = await getSigned(office.server, '/permissions')
     expect(open.status).toBe(200)
     expect(open.body.permissions).toEqual([{
       id, sessionId: ALPHA.sessionId, project: 'alpha', cwd: '/home/me/alpha', sessionTitle: 'login fix',
@@ -259,6 +259,8 @@ describe('the hook long-poll and the office decision', () => {
   it('401 without a token and with a wrong one (poll and decision alike), 404 for an unknown id, 409 for a second decision, 400 for a bad one and for allow-remember without suggestions', async () => {
     const id = (await postEvent(office.server, permissionRequest({ suggestions: [] }))).body.permissionId
     expect((await request(office.server.app).get(`/permission/${id}`)).status).toBe(401)
+    // The UI token passes the door but not the long-poll's own guard: that is the file token's
+    expect((await getUi(office.server, `/permission/${id}`)).status).toBe(401)
     expect((await poll(office.server, id, 0, 'wrong')).status).toBe(401)
     expect((await request(office.server.app).post(`/permission/${id}`).send({ decision: 'allow' })).status).toBe(401)
     expect((await decide(office.server, id, 'allow', 'wrong-ui-token')).status).toBe(401)
@@ -309,8 +311,8 @@ describe('the hook long-poll and the office decision', () => {
   it('a PostToolUse of another call of the same tool never releases it, however late (git status beside the git push that asked); the asking call\'s own does, and a late click is then a 409', async () => {
     const PUSH = '1111aaaa2222bbbb'
     const id = (await postEvent(office.server, permissionRequest({ toolName: 'Bash', summary: 'git push origin main', detail: 'git push origin main', callKey: PUSH }))).body.permissionId
-    // The read-only view never shows the key (a hash of the command would confirm a guess)
-    expect((await request(office.server.app).get('/permissions')).body.permissions[0]).not.toHaveProperty('callKey')
+    // The redacted view never shows the key (a hash of the command would confirm a guess)
+    expect((await getSigned(office.server, '/permissions')).body.permissions[0]).not.toHaveProperty('callKey')
     await postEvent(office.server, { type: 'session_tool_done', ...ALPHA, promptId: 'p-1', toolName: 'Bash', callKey: '3333cccc4444dddd' })
     await new Promise(r => setTimeout(r, 1_050))
     await postEvent(office.server, { type: 'session_tool_done', ...ALPHA, promptId: 'p-1', toolName: 'Bash', callKey: '3333cccc4444dddd' })
@@ -412,8 +414,8 @@ describe('the WebSocket: snapshot and broadcasts', () => {
 
   function connect(): Promise<{ ws: WebSocket; next: (pred: (m: any) => boolean) => Promise<any> }> {
     return new Promise((resolve, reject) => {
-      // The office page: the dev-server origin and the office token (tests/ws-auth.test.ts has the read-only side)
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, officeProtocols(office.server), { headers: { Origin: 'http://localhost:3333' } })
+      // The office page: the server's own origin and the office token (tests/ws-auth.test.ts has the refused side)
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, officeProtocols(office.server), { headers: { Origin: `http://127.0.0.1:${office.server.PORT}` } })
       const queue: any[] = []
       const waiters: Array<{ pred: (m: any) => boolean; resolve: (m: any) => void }> = []
       ws.on('message', raw => {
@@ -496,7 +498,7 @@ describe('the answerPermissions setting and its marker file', () => {
     expect(office.server.ANSWER_MARKER_FILE).toBe(marker)
     expect(existsSync(marker)).toBe(true)
     expect(statSync(marker).mode & 0o777).toBe(0o600)
-    expect((await request(office.server.app).get('/settings')).body).toMatchObject({ answerPermissions: true, logPrompts: 'summary' })
+    expect((await getAuthed(office.server, '/settings')).body).toMatchObject({ answerPermissions: true, logPrompts: 'summary' })
 
     const ui = (token: string, body: unknown) => request(office.server.app).post('/settings').set('Authorization', `Bearer ${token}`).send(body as object)
     expect((await request(office.server.app).post('/settings').send({ answerPermissions: false })).status).toBe(401)

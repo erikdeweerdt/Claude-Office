@@ -224,7 +224,6 @@
       "notHooked": "{count} sin hooks",
       "needYou_one": "{count} te necesita",
       "needYou_other": "{count} te necesitan",
-      "readOnlyHint": "Solo lectura: esta página no tiene token de la oficina (o tiene uno viejo), así que el servidor muestra la oficina\nsin prompts, respuestas ni líneas de comando, y los diálogos de permisos se responden en la terminal.\nAbre el enlace que el servidor mostró al arrancar, o ejecuta {command} en la copia del repo:\nabre la oficina con el token, y este navegador lo recuerda.",
       "connection": {
         "connecting": "conectando…",
         "online": "en línea",

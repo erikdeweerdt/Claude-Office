@@ -17,7 +17,7 @@ import express from 'express'
 import request from 'supertest'
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
-import { listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, getUi, listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
 import {
   DEFAULT_DEBOUNCE_MS, DEFAULT_POLL_MS, MAX_TASKS, compareTaskIds, countTasks, derivedTeamName, isSafeSessionId, mountTasks,
   parseTask, parseTeamConfig, publicTask, readTaskDir, teamKey,
@@ -602,16 +602,14 @@ describe('the task board in the office', () => {
   let office: Office
   let tasksDir: string
   let ws: WebSocket          // the office page with the token: trusted
-  let readOnly: WebSocket    // no token: what redactForReadOnly leaves of each broadcast
   let port: number
   const messages: any[] = []
-  const readOnlyMessages: any[] = []
   const S = 'dddddddd-4444-4444-8444-dddddddddddd'
 
   const tb = () => office.server.tasks
   const boardMsgs = () => messages.filter(m => m.type === 'task_board' && m.sessionId === S)
 
-  async function connect(into: any[], protocols?: string[]) {
+  async function connect(into: any[], protocols: string[]) {
     const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, protocols)
     socket.on('message', raw => into.push(JSON.parse(raw.toString())))
     await new Promise<void>((res, rej) => { socket.once('open', () => res()); socket.once('error', rej) })
@@ -624,15 +622,12 @@ describe('the task board in the office', () => {
     office = await loadOffice({ env: { AGENT_OFFICE_TASKS_DIR: tasksDir } })
     port = await listen(office.server.httpServer)
     ws = await connect(messages, officeProtocols(office.server))
-    readOnly = await connect(readOnlyMessages)
     expect(messages[0]).toEqual({ type: 'auth', trusted: true })
-    expect(readOnlyMessages[0]).toEqual({ type: 'auth', trusted: false })
   })
 
   afterAll(async () => {
     tb().stop()
     ws.terminate()
-    readOnly.terminate()
     await new Promise<void>(res => office.server.wss.close(() => res()))
     await new Promise<void>(res => office.server.httpServer.close(() => res()))
     removeOffice(office)
@@ -642,7 +637,7 @@ describe('the task board in the office', () => {
     expect(office.server.TASKS_DIR).toBe(tasksDir)
     expect(tb().running).toBe(false)
     expect(messages.find(m => m.type === 'snapshot').taskBoards).toEqual([])
-    const res = await request(office.server.app).get('/tasks')
+    const res = await getAuthed(office.server, '/tasks')
     expect(res.body).toEqual({ dir: tasksDir, running: false, watching: 0, lastScanAt: null, teamsDir: office.server.TEAMS_DIR, teams: 0, boards: [] })
   })
 
@@ -658,7 +653,7 @@ describe('the task board in the office', () => {
     expect(office.server.sessions.get(S)).toMatchObject({ id: S, project: 'gamma', state: 'active' })
     await waitFor('the board broadcast', () => boardMsgs().length === 1)
     expect(boardMsgs()[0].board).toMatchObject({ sessionId: S, project: 'gamma', tasks: [{ id: '1', subject: 'Fix the parser', status: 'pending' }] })
-    const card = await request(office.server.app).get(`/agents/main-${S}`)
+    const card = await getAuthed(office.server, `/agents/main-${S}`)
     const line = card.body.history.find((h: any) => h.text.startsWith('task created: Fix the parser'))
     expect(line).toMatchObject({ kind: 'status' })
     expect(line.text.length).toBeLessThanOrEqual(160)
@@ -672,12 +667,11 @@ describe('the task board in the office', () => {
     expect(boardMsgs()[1].board.tasks[0]).toEqual({ id: '1', subject: 'Fix the parser', status: 'in_progress', activeForm: 'Fixing the parser', blockedBy: [] })
   })
 
-  it('a new WS client gets the boards in its snapshot, trusted or not, without descriptions', async () => {
-    for (const protocols of [officeProtocols(office.server), undefined]) {
-      const got: any[] = []
-      const late = await connect(got, protocols)
-      late.terminate()
-      const snap = got.find(m => m.type === 'snapshot')
+  it('a new WS client gets the boards in its snapshot without descriptions, and so does the untrusted snapshot (the LAN tier)', async () => {
+    const got: any[] = []
+    const late = await connect(got, officeProtocols(office.server))
+    late.terminate()
+    for (const snap of [got.find(m => m.type === 'snapshot'), office.server.buildSnapshot(false)]) {
       expect(snap.taskBoards).toHaveLength(1)
       expect(snap.taskBoards[0]).toMatchObject({ sessionId: S, counts: { pending: 0, in_progress: 1, completed: 0 } })
       expect(JSON.stringify(snap)).not.toContain('Trailing commas')
@@ -685,19 +679,18 @@ describe('the task board in the office', () => {
     expect(JSON.stringify(messages)).not.toContain('Trailing commas')
   })
 
-  it('task_board carries no conversation text, so a read-only connection gets every one exactly as the trusted page does', () => {
-    const readOnlyBoards = readOnlyMessages.filter(m => m.type === 'task_board' && m.sessionId === S)
-    expect(readOnlyBoards.length).toBeGreaterThan(0)
-    expect(readOnlyBoards).toEqual(boardMsgs())
-    expect(office.server.redactForReadOnly(boardMsgs()[0])).toBe(boardMsgs()[0])
-    expect(JSON.stringify(readOnlyMessages)).not.toContain('Trailing commas')
+  it('task_board carries no conversation text, so redactForReadOnly (the LAN tier\'s first step) leaves every one as it is', () => {
+    expect(boardMsgs().length).toBeGreaterThan(0)
+    for (const board of boardMsgs()) expect(office.server.redactForReadOnly(board)).toBe(board)
   })
 
-  it('GET /tasks: subjects open, the description only with the office token', async () => {
-    const open = await request(office.server.app).get(`/tasks?sessionId=${S}`)
+  it('GET /tasks: subjects with the UI token, the description only with the office token, nothing without a token', async () => {
+    const open = await getUi(office.server, `/tasks?sessionId=${S}`)
+    expect(open.body.boards[0].tasks[0]).toMatchObject({ subject: 'Fix the parser' })
     expect(open.body.boards[0].tasks[0]).not.toHaveProperty('description')
     const bad = await request(office.server.app).get(`/tasks?sessionId=${S}`).set('Authorization', 'Bearer not-the-token')
-    expect(bad.body.boards[0].tasks[0]).not.toHaveProperty('description')
+    expect(bad.status).toBe(401)
+    expect(JSON.stringify(bad.body)).not.toContain('Fix the parser')
     const tokened = await request(office.server.app).get(`/tasks?sessionId=${S}`).set('Authorization', `Bearer ${office.server.AUTH_TOKEN}`)
     expect(tokened.body.boards[0].tasks[0]).toMatchObject({ subject: 'Fix the parser', description: 'Trailing commas break it' })
   })
@@ -717,6 +710,6 @@ describe('the task board in the office', () => {
     expect(res.status).toBe(200)
     await waitFor('the board taken down', () => boardMsgs().at(-1)?.board === null)
     expect(tb().watching).toEqual([])
-    expect((await request(office.server.app).get('/tasks')).body.boards).toEqual([])
+    expect((await getAuthed(office.server, '/tasks')).body.boards).toEqual([])
   })
 })

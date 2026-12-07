@@ -13,12 +13,12 @@
  * records the title-bar pills draw, not from the throttled health report.
  * Under ?sim / ?video there is no server: only a SIM badge.
  *
- * When the server showed the page the office read-only (no office token, or
- * a stale one: src/officeToken.ts) an amber item says so and how to get the
- * link that fixes it.
+ * When the server refused the page (no office token, or a stale one:
+ * src/officeToken.ts; it then sends the page nothing) an amber item says so
+ * and how to get the link that fixes it.
  *
  * The "today" button at the right end opens the day's numbers (TodayPanel,
- * GET /recap): counts only, so it is there on a read-only page too.
+ * GET /recap): counts only; a refused page gets none (the server answers it 401).
  *
  * VITE_HOOK_WARN_MS (build-time, ms) lowers the 60 s "no hook events yet"
  * threshold, for screenshots and demos.
@@ -60,7 +60,7 @@ interface StatusStripProps {
   office: { readonly current: OfficeState | null }
   /** The sessions App.tsx holds (useAgentSocket): counted, not-hooked and needs-you */
   sessions?: SessionInfo[]
-  /** The server sent the office read-only (useAgentSocket's `trusted` is false) */
+  /** The server refused this page's token (useAgentSocket's `trusted` is false) */
   readOnly?: boolean
 }
 

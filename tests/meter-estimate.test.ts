@@ -10,8 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'n
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import request from 'supertest'
-import { loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
 import {
   DEFAULT_WINDOW, ESTIMATE_THROTTLE_MS, EXTENDED_WINDOW, MODEL_WINDOWS, WIDE_TAIL_BYTES,
   canonicalModel, contextWindow, createMeterEstimator, estimateMemory, lastUsage, modelName, readTranscriptUsage,
@@ -387,7 +386,7 @@ describe('POST /event -> estimated MEMORY on GET /status', () => {
   let office: Office
   let transcript: string
   const base = { sessionId: SID, project: 'Claude-Office', cwd: '/home/me/Claude-Office' }
-  const summary = async () => (await request(office.server.app).get('/status')).body
+  const summary = async () => (await getAuthed(office.server, '/status')).body
 
   beforeAll(async () => {
     office = await loadOffice()

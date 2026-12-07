@@ -101,20 +101,22 @@ describe('the viewer page talks back to where it came from', () => {
   })
 })
 
-describe('officeAuthHeaders: a page served through an HTTPS proxy name sends a token', () => {
+describe('officeAuthHeaders: the page sends a token on loopback and through an HTTPS proxy name', () => {
   const proxied = { protocol: 'https:', hostname: 'my-mac.tail1234.ts.net' }
   const UI = 'ef'.repeat(24)
-  it('nothing on loopback or on the LAN page, whatever the page holds', () => {
-    expect(officeAuthHeaders({ loc: { protocol: 'http:', hostname: '127.0.0.1' }, uiToken: UI, officeToken: TOKEN })).toEqual({})
+  it('nothing on the plain-HTTP LAN page, whatever the page holds (the token would cross the Wi-Fi)', () => {
     expect(officeAuthHeaders({ loc: { protocol: 'http:', hostname: '192.168.1.23' }, uiToken: UI, officeToken: TOKEN })).toEqual({})
+    expect(officeAuthHeaders({ loc: { protocol: 'http:', hostname: '192.168.1.23' }, uiToken: null, officeToken: TOKEN })).toEqual({})
   })
-  it('the UI token once known; before it, the office token on reads only', () => {
-    expect(officeAuthHeaders({ loc: proxied, uiToken: UI, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${UI}` })
-    expect(officeAuthHeaders({ loc: proxied, method: 'POST', uiToken: UI, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${UI}` })
-    expect(officeAuthHeaders({ loc: proxied, uiToken: null, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${TOKEN}` })
-    expect(officeAuthHeaders({ loc: proxied, method: 'POST', uiToken: null, officeToken: TOKEN })).toEqual({})
-    expect(officeAuthHeaders({ loc: proxied, uiToken: null, officeToken: null })).toEqual({})
-  })
+  for (const loc of [proxied, { protocol: 'http:', hostname: '127.0.0.1' }, { protocol: 'http:', hostname: 'localhost' }]) {
+    it(`${loc.protocol}//${loc.hostname}: the UI token once known; before it, the office token on reads only`, () => {
+      expect(officeAuthHeaders({ loc, uiToken: UI, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${UI}` })
+      expect(officeAuthHeaders({ loc, method: 'POST', uiToken: UI, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${UI}` })
+      expect(officeAuthHeaders({ loc, uiToken: null, officeToken: TOKEN })).toEqual({ Authorization: `Bearer ${TOKEN}` })
+      expect(officeAuthHeaders({ loc, method: 'POST', uiToken: null, officeToken: TOKEN })).toEqual({})
+      expect(officeAuthHeaders({ loc, uiToken: null, officeToken: null })).toEqual({})
+    })
+  }
   it('every fetch in src/ goes through it (or the UI token)', async () => {
     const { readFileSync, readdirSync } = await import('node:fs')
     const { join } = await import('node:path')

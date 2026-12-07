@@ -62,13 +62,13 @@
  *
  * The task description is longer, conversation-derived text, so it stays out
  * of the broadcasts and the snapshot; GET /tasks serves it only to a caller
- * with the office token. Subjects stay open, like an agent's task on
- * GET /agents.
+ * with the office token. Subjects go to the UI token too, like an agent's
+ * task on GET /agents.
  *
  *   GET /tasks?sessionId=<id> -> { dir, running, watching, lastScanAt,
  *                                [teamsDir, teams,] boards } (a session's
- *                                own board and its team's; open on
- *                                loopback, like GET /sessions)
+ *                                own board and its team's; the UI
+ *                                token or the token, like every route)
  *
  * Mounted by server/index.js the way server/sessions.js is: the `sessions`
  * map and `broadcast` are handed in, nothing is read or watched until
@@ -643,7 +643,7 @@ export function mountTasks(app, {
   }
 
   app.get('/tasks', (req, res) => {
-    // The route stays open; a missing or wrong token only means no descriptions
+    // Behind a token like every route (server/index.js); only the office token gets descriptions
     const withText = hasToken(req)
     const sessionId = typeof req.query.sessionId === 'string' ? req.query.sessionId : undefined
     const out = []

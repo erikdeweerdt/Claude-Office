@@ -83,7 +83,7 @@
  * dir and drive scan() themselves.
  *
  *   GET /registry  -> { dir, watching, lastScanAt, count, entries: [{ sessionId,
- *                       pid, name, status, kind, hooked }] }  (open, like GET /sessions)
+ *                       pid, name, status, kind, hooked }] }  (behind a token, like every route: server/index.js)
  */
 
 import { execFileSync } from 'child_process'

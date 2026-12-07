@@ -831,9 +831,10 @@ const App: React.FC = () => {
     url: isViewerMode || isPhoneFull ? sameOriginWsUrl() : officeWsUrl(),
     disabled: isSimMode || (isPhoneFull && !phoneHasSecret),
   })
-  // The server showed this page the office read-only: no office token, or a
-  // stale one (src/officeToken.ts). The cards and the chat stop offering
-  // answers the server would refuse, and the status strip says how to fix it.
+  // The server refused this page: no office token, or a stale one
+  // (src/officeToken.ts), so it gets no office data. The cards and the chat
+  // stop offering answers the server would refuse, and the status strip says
+  // how to fix it.
   shareInteractionRef.current = shareInteraction
   const readOnly = !isSimMode && trusted === false
   const activeSessionCount = sessions.filter(s => s.state === 'active').length

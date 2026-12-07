@@ -19,8 +19,11 @@
  *  - Presents the office token (src/officeToken.ts) — or, on a phone-mode
  *    viewer page, the viewer key (src/viewerKey.ts) — as a subprotocol on every
  *    (re)connect, read afresh each time, and exposes the server's verdict as
- *    `trusted`: without the token the server sends the office read-only (no
- *    conversation text, no UI token), and the page says so
+ *    `trusted`. Without the token the office server closes the socket with
+ *    1008 and WS_TOKEN_REQUIRED before it sends anything: `trusted` turns
+ *    false (the page shows the "open the link" notice), the server counts as
+ *    up rather than reconnecting, and the hook tries again quietly every
+ *    BACKOFF_MAX, or at once when another tab stores a token
  *  - On a phone-full page (the HTTPS LAN listener, src/phoneSecret.ts) it
  *    presents the phone secret instead and never the office token. That
  *    listener refuses the handshake outright without a valid secret (the
@@ -35,6 +38,7 @@ import type { TaskBoardInfo } from '../taskBoard'
 import { projectFromCwd } from '../mainState'
 import { officeHttpBase, officeWsUrl } from '../serverUrl'
 import { getViewerKey, mayCarryOfficeToken, pageWsProtocols } from '../viewerKey'
+import { OFFICE_TOKEN_KEY, WS_TOKEN_REQUIRED } from '../officeToken'
 import { getPhoneSecret, onPhoneFullPage } from '../phoneSecret'
 import { officeAuthHeaders } from '../officeAuth'
 import { applyLanguage, firstRunLanguage } from '../i18n'
@@ -79,9 +83,10 @@ export interface AgentSocketResult {
   /** Claude Code sessions the server knows about (ended ones linger briefly) */
   sessions: SessionInfo[]
   /**
-   * The server's `auth` message: true when this page's token was accepted,
-   * false when the office is shown read-only, null until a server says
-   * (an older server never does)
+   * The server's verdict: true when this page's token was accepted (its
+   * `auth` message), false when the server refused the socket for want of
+   * the office token (or, from an older server, showed the office
+   * read-only), null until a server says
    */
   trusted: boolean | null
   /**
@@ -208,6 +213,8 @@ export function useAgentSocket(options: AgentSocketOptions = {}): AgentSocketRes
   const stableTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef     = useRef(true)
   const onEventRef     = useRef(onEvent)
+  // The last close was the server refusing this page's token (see the header)
+  const refusedRef     = useRef(false)
 
   const clearStableTimer = () => {
     if (stableTimerRef.current) {
@@ -327,6 +334,7 @@ export function useAgentSocket(options: AgentSocketOptions = {}): AgentSocketRes
     }
 
     if (msg.type === 'auth') {
+      refusedRef.current = false
       setTrusted((msg as AuthMessage).trusted === true)
       return
     }
@@ -439,10 +447,18 @@ export function useAgentSocket(options: AgentSocketOptions = {}): AgentSocketRes
       handleMessage(evt.data)
     }
 
-    ws.onclose = () => {
+    ws.onclose = (evt) => {
       if (!mountedRef.current) return
       clearStableTimer()
       setConnected(false)
+      if (evt.code === 1008 && evt.reason === WS_TOKEN_REQUIRED) {
+        // The server is up and said why: no "reconnecting", no fast retries.
+        // The page shows the notice until a token comes (the link, another tab)
+        refusedRef.current = true
+        setTrusted(false)
+        scheduleReconnect(BACKOFF_MAX)
+        return
+      }
       onEventRef.current?.({ type: 'connection', socket: 'closed', timestamp: Date.now() })
       scheduleReconnect()
     }
@@ -456,18 +472,18 @@ export function useAgentSocket(options: AgentSocketOptions = {}): AgentSocketRes
     }
   }, [url, disabled, fetchRoster, handleMessage])
 
-  const scheduleReconnect = useCallback(() => {
+  const scheduleReconnect = useCallback((fixedDelay?: number) => {
     if (!mountedRef.current || disabled) return
 
     if (retryTimerRef.current) {
       clearTimeout(retryTimerRef.current)
     }
 
-    const delay = Math.min(
+    const delay = fixedDelay ?? Math.min(
       BACKOFF_INITIAL * Math.pow(BACKOFF_FACTOR, retryCountRef.current),
       BACKOFF_MAX
     )
-    retryCountRef.current += 1
+    if (fixedDelay === undefined) retryCountRef.current += 1
 
     retryTimerRef.current = setTimeout(() => {
       if (mountedRef.current && !disabled) {
@@ -486,8 +502,19 @@ export function useAgentSocket(options: AgentSocketOptions = {}): AgentSocketRes
       connect()
     }
 
+    // A refused page tries again as soon as another tab keeps a token (the
+    // link opened there), rather than at the next quiet retry
+    const onStorage = (evt: StorageEvent) => {
+      if (evt.key !== OFFICE_TOKEN_KEY || !evt.newValue || !refusedRef.current || !mountedRef.current || disabled) return
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current)
+      retryTimerRef.current = null
+      connect()
+    }
+    if (typeof window !== 'undefined') window.addEventListener('storage', onStorage)
+
     return () => {
       mountedRef.current = false
+      if (typeof window !== 'undefined') window.removeEventListener('storage', onStorage)
 
       if (retryTimerRef.current) {
         clearTimeout(retryTimerRef.current)

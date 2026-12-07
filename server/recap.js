@@ -66,7 +66,8 @@
  * The two helper tables hold session and agent ids only — no text — and are
  * pruned to the last KEEP_KEYS_DAYS days. daily_stats is kept: it is a
  * dozen numbers a day. Nothing here stores a prompt, reply, command line or
- * task subject, so GET /recap can stay open like the other read-only GETs.
+ * task subject, so GET /recap hands the office page's UI token the same
+ * numbers as the office token.
  */
 import { t } from './i18n.js'
 

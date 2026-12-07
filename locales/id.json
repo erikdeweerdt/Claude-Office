@@ -224,7 +224,6 @@
       "notHooked": "{count} tanpa hook",
       "needYou_one": "{count} butuh kamu",
       "needYou_other": "{count} butuh kamu",
-      "readOnlyHint": "Hanya-baca: halaman ini tidak punya token kantor (atau tokennya lama), jadi server menampilkan kantor\ntanpa prompt, balasan atau baris perintah, dan dialog izin dijawab di terminal.\nBuka link yang dicetak server saat mulai, atau jalankan {command} di checkout:\nperintah itu membuka kantor dengan token, yang lalu diingat oleh browser ini.",
       "connection": {
         "connecting": "menyambung…",
         "online": "online",

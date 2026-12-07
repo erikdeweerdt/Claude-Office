@@ -14,7 +14,7 @@
 const { Menu, Tray, nativeImage } = require('electron')
 const http = require('http')
 const path = require('path')
-const { APP_NAME, officeSummary, statusText, trayTitle, trayMenuTemplate } = require('./helpers.cjs')
+const { APP_NAME, officeSummary, signedGetHeaders, statusText, trayTitle, trayMenuTemplate } = require('./helpers.cjs')
 
 const ASSETS_DIR = path.join(__dirname, 'assets')
 
@@ -30,10 +30,10 @@ function trayIcon() {
   return image
 }
 
-/** GET a JSON URL; null on any failure (server down, timeout, bad JSON). */
-function fetchJson(url, timeoutMs = 2000) {
+/** GET a JSON URL with `headers`; null on any failure (server down, timeout, a 401, bad JSON). */
+function fetchJson(url, timeoutMs = 2000, headers = {}) {
   return new Promise((resolve) => {
-    const req = http.get(url, (res) => {
+    const req = http.get(url, { headers }, (res) => {
       let body = ''
       res.setEncoding('utf8')
       res.on('data', (chunk) => { body += chunk })
@@ -51,6 +51,9 @@ function fetchJson(url, timeoutMs = 2000) {
  * Create the tray.
  *
  *   serverUrl  the office server (http://127.0.0.1:<AGENT_OFFICE_PORT>, 3334 by default)
+ *   getToken   () => the office token or null, read at every poll: each GET is
+ *              signed with it (helpers.cjs signedGetHeaders), as the server
+ *              answers nothing but /health without one
  *   getState   () => { visible, compact, alwaysOnTop } for the menu
  *   actions    { toggleWindow, setCompact, setAlwaysOnTop, openInBrowser, quit, onSummary? }
  *   pollMs     how often /agents and /sessions are read (default 5 s)
@@ -58,7 +61,7 @@ function fetchJson(url, timeoutMs = 2000) {
  * Returns { tray, refresh, poll, dispose }. `refresh` rebuilds the menu after
  * the window state changes; `dispose` stops polling and removes the icon.
  */
-function createTray({ serverUrl, getState, actions, pollMs = 5000 }) {
+function createTray({ serverUrl, getToken = () => null, getState, actions, pollMs = 5000 }) {
   const tray = new Tray(trayIcon())
   tray.setToolTip(APP_NAME)
   let summary = null
@@ -70,10 +73,10 @@ function createTray({ serverUrl, getState, actions, pollMs = 5000 }) {
   }
 
   async function poll() {
-    const [agents, sessions] = await Promise.all([
-      fetchJson(`${serverUrl}/agents`),
-      fetchJson(`${serverUrl}/sessions`),
-    ])
+    const token = getToken()
+    const [agents, sessions] = await Promise.all(['/agents', '/sessions'].map(path =>
+      fetchJson(`${serverUrl}${path}`, 2000, signedGetHeaders(token, path)),
+    ))
     if (tray.isDestroyed()) return
     summary = officeSummary({ agents, sessions })
     tray.setToolTip(`${APP_NAME} — ${statusText(summary)}`)

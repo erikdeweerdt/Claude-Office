@@ -9,6 +9,17 @@ PORT="${AGENT_OFFICE_PORT:-3334}"
 SERVER="http://127.0.0.1:$PORT"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(dirname "$SCRIPT_DIR")"
+TOKEN_FILE="${AGENT_OFFICE_HOME:-$HOME/.agent-office}/auth-token"
+
+# curl with the office token (the file the server writes once it is up, the
+# same one the hook reads): every route but /health needs it. The header goes
+# in through a pipe (-H @file), never on curl's command line, which every
+# local user can read in `ps`.
+office_curl() {
+    local token=""
+    [ -r "$TOKEN_FILE" ] && token=$(<"$TOKEN_FILE")
+    curl -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"
+}
 
 echo "Current context:"
 
@@ -27,7 +38,7 @@ for dir in "${AGENT_OFFICE_PROJECT:-}" "$PWD" "$REPO_DIR"; do
 done
 
 # Active agents
-AGENTS=$(curl -sf "$SERVER/roster" 2>/dev/null | python3 -c "
+AGENTS=$(office_curl -sf "$SERVER/roster" 2>/dev/null | python3 -c "
 import sys,json
 d=json.load(sys.stdin)
 agents=d.get('activeAgents',[])

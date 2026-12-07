@@ -222,7 +222,6 @@
       "notHooked": "{count} sem hooks",
       "needYou_one": "{count} precisa de você",
       "needYou_other": "{count} precisam de você",
-      "readOnlyHint": "Somente leitura: esta página não tem o token do escritório (ou tem um antigo), então o servidor mostra o escritório\nsem prompts, respostas nem linhas de comando, e os pedidos de permissão são respondidos no terminal.\nAbra o link que o servidor mostrou ao iniciar, ou rode {command} no checkout:\nele abre o escritório com o token, que este navegador passa a lembrar.",
       "connection": {
         "connecting": "conectando…",
         "online": "online",

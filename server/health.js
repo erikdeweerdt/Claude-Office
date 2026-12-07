@@ -140,9 +140,9 @@ export function createHealth({
 
 /**
  * Mount GET /health on an Express app and return the health record (also
- * reachable as app.locals.health). The route stays open, like every other
- * GET: scripts/doctor.mjs, the start script and the plugin command poll it
- * without a token.
+ * reachable as app.locals.health). The one open route on loopback
+ * (server/index.js OPEN_ROUTES): scripts/doctor.mjs, the start script and
+ * the plugin command poll it without a token, so it says nothing about the work.
  */
 export function mountHealth(app, opts = {}) {
   const health = createHealth(opts)

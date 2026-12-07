@@ -19,7 +19,7 @@ import {
   DEFAULT_BOSS, DEFAULT_HOST, DEFAULT_PORT, DEFAULT_UI_PORT,
   bossFromConfig, loadOfficeConfig, readHost, readOfficeConfig, readPort, readUiPort,
 } from '../server/config.js'
-import { loadOffice, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, removeOffice, type Office } from './helpers'
 
 /** A logger that records instead of printing. */
 function recorder() {
@@ -133,9 +133,9 @@ describe('readHost', () => {
       const msg = log.lines.error[0]
       expect(msg).toContain(`AGENT_OFFICE_HOST=${JSON.stringify(host)} refused`)
       expect(msg).toMatch(/loopback only/)
-      expect(msg).toMatch(/every GET, POST \/chat and the WebSocket are open on loopback by design/i)
-      expect(msg).toMatch(/would expose/)
-      expect(msg).toMatch(/UI token work would have to cover every route first/)
+      expect(msg).toMatch(/plain HTTP/)
+      expect(msg).toMatch(/office token would cross the network in clear/)
+      expect(msg).toMatch(/phone mode \(npm run lan\)/)
       expect(msg).toMatch(/Binding 127\.0\.0\.1/)
     }
   })
@@ -222,7 +222,8 @@ describe('the server on a configured port', () => {
     expect(existsSync(join(office.dir, 'auth-token'))).toBe(true)
     const health = await fetch(`http://127.0.0.1:${port}/health`)
     expect(health.status).toBe(200)
-    const config = await (await fetch(`http://127.0.0.1:${port}/config`)).json()
+    expect((await fetch(`http://127.0.0.1:${port}/config`)).status).toBe(401)
+    const config = await (await fetch(`http://127.0.0.1:${port}/config`, { headers: { Authorization: `Bearer ${office.server.AUTH_TOKEN}` } })).json()
     expect(config).toMatchObject({ port, host: '127.0.0.1' })
   })
 
@@ -242,10 +243,9 @@ describe('the server on a configured port', () => {
 
     const logged = error.mock.calls.map(c => c.join(' ')).join('\n')
     expect(logged).toContain('AGENT_OFFICE_HOST="0.0.0.0" refused')
-    expect(logged).toMatch(/open on loopback by design/)
-    expect(logged).toMatch(/UI token work would have to cover every route first/)
+    expect(logged).toMatch(/office token would cross the network in clear/)
     expect(office.server.httpServer.address()).toMatchObject({ address: '127.0.0.1', port })
-    const config = await (await fetch(`http://127.0.0.1:${port}/config`)).json()
+    const config = await (await fetch(`http://127.0.0.1:${port}/config`, { headers: { Authorization: `Bearer ${office.server.AUTH_TOKEN}` } })).json()
     expect(config.host).toBe('127.0.0.1')
   })
 })
@@ -264,7 +264,7 @@ describe('GET /config and the port-derived surfaces (AGENT_OFFICE_PORT=4000)', (
   })
 
   it('without office.config.json: the default boss, configFile null, the port and the version', async () => {
-    const res = await request(office.server.app).get('/config')
+    const res = await getAuthed(office.server, '/config')
     expect(res.status).toBe(200)
     expect(res.body).toEqual({
       port: 4000,
@@ -278,13 +278,13 @@ describe('GET /config and the port-derived surfaces (AGENT_OFFICE_PORT=4000)', (
   it('with office.config.json next to package.json: the file over the defaults, read on every request', async () => {
     const file = join(root, 'office.config.json')
     writeFileSync(file, JSON.stringify({ boss: { name: 'Ant', sprite: 'Ant-1', emoji: 'crown' } }))
-    let res = await request(office.server.app).get('/config')
+    let res = await getAuthed(office.server, '/config')
     expect(res.body.boss).toEqual({ name: 'Ant', sprite: 'Ant-1', color: '#ff4444', emoji: 'crown' })
     expect(res.body.configFile).toBe(file)
 
     // A rename lands on the next request: no restart, no rebuild
     writeFileSync(file, JSON.stringify({ boss: { name: 'Antony' } }))
-    res = await request(office.server.app).get('/config')
+    res = await getAuthed(office.server, '/config')
     expect(res.body.boss.name).toBe('Antony')
     expect(res.body.boss.sprite).toBe('Me-1')
 
@@ -292,7 +292,7 @@ describe('GET /config and the port-derived surfaces (AGENT_OFFICE_PORT=4000)', (
     writeFileSync(file, '{ "boss": {')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      res = await request(office.server.app).get('/config')
+      res = await getAuthed(office.server, '/config')
     } finally {
       warn.mockRestore()
     }
@@ -302,22 +302,25 @@ describe('GET /config and the port-derived surfaces (AGENT_OFFICE_PORT=4000)', (
     rmSync(file)
   })
 
-  it('GET /config is open on loopback like GET /health: no token, no Origin', async () => {
+  it('GET /config needs a token like every route (the page sends the office token it was handed); a 401 still carries the CORS header', async () => {
     const res = await request(office.server.app).get('/config')
-    expect(res.status).toBe(200)
-    const fromPage = await request(office.server.app).get('/config').set('Origin', 'http://127.0.0.1:4000')
+    expect(res.status).toBe(401)
+    const refused = await request(office.server.app).get('/config').set('Origin', 'http://127.0.0.1:4000')
+    expect(refused.status).toBe(401)
+    expect(refused.headers['access-control-allow-origin']).toBe('http://127.0.0.1:4000')
+    const fromPage = await getAuthed(office.server, '/config').set('Origin', 'http://127.0.0.1:4000')
     expect(fromPage.status).toBe(200)
     expect(fromPage.headers['access-control-allow-origin']).toBe('http://127.0.0.1:4000')
   })
 
-  it('the origin allowlist accepts the configured port (and Vite) and rejects 3334', async () => {
+  it('the origin allowlist accepts the configured port and rejects 3334 (and Vite\'s outside dev mode)', async () => {
     const { isAllowedOrigin } = office.server
-    for (const origin of ['http://localhost:4000', 'http://127.0.0.1:4000', 'http://[::1]:4000', 'http://localhost:3333', 'http://127.0.0.1:3333']) {
+    for (const origin of ['http://localhost:4000', 'http://127.0.0.1:4000', 'http://[::1]:4000']) {
       expect(isAllowedOrigin(origin), origin).toBe(true)
       const res = await request(office.server.app).get('/health').set('Origin', origin)
       expect(res.status, origin).toBe(200)
     }
-    for (const origin of ['http://localhost:3334', 'http://127.0.0.1:3334', 'http://localhost:4001', 'https://localhost:4000']) {
+    for (const origin of ['http://localhost:3334', 'http://127.0.0.1:3334', 'http://localhost:4001', 'https://localhost:4000', 'http://localhost:3333', 'http://127.0.0.1:3333']) {
       expect(isAllowedOrigin(origin), origin).toBe(false)
       const res = await request(office.server.app).get('/health').set('Origin', origin)
       expect(res.status, origin).toBe(403)
@@ -325,22 +328,33 @@ describe('GET /config and the port-derived surfaces (AGENT_OFFICE_PORT=4000)', (
   })
 
   it('the A2A cards advertise the configured port', async () => {
-    const card = await request(office.server.app).get('/.well-known/agent-card.json')
+    const card = await getAuthed(office.server, '/.well-known/agent-card.json')
     expect(card.status).toBe(200)
     expect(card.body.url).toBe('http://127.0.0.1:4000/a2a')
   })
 })
 
-describe('AGENT_OFFICE_UI_PORT widens the origin allowlist', () => {
-  let office: Office
-  beforeAll(async () => { office = await loadOffice({ env: { AGENT_OFFICE_UI_PORT: '3400' } }) })
-  afterAll(() => removeOffice(office))
+describe('AGENT_OFFICE_UI_PORT widens the origin allowlist in dev mode', () => {
+  let dev: Office
+  let plain: Office
+  beforeAll(async () => {
+    dev = await loadOffice({ env: { AGENT_OFFICE_UI_PORT: '3400', AGENT_OFFICE_DEV: '1' } })
+    plain = await loadOffice({ env: { AGENT_OFFICE_UI_PORT: '3400' } })
+  })
+  afterAll(() => { removeOffice(dev); removeOffice(plain) })
 
   it('allows the configured Vite port and still 3333 and the server port', () => {
-    expect(office.server.UI_DEV_PORT).toBe(3400)
-    expect(office.server.isAllowedOrigin('http://localhost:3400')).toBe(true)
-    expect(office.server.isAllowedOrigin('http://localhost:3333')).toBe(true)
-    expect(office.server.isAllowedOrigin('http://localhost:3334')).toBe(true)
-    expect(office.server.isAllowedOrigin('http://localhost:3401')).toBe(false)
+    expect(dev.server.UI_DEV_PORT).toBe(3400)
+    expect(dev.server.DEV_MODE).toBe(true)
+    expect(dev.server.isAllowedOrigin('http://localhost:3400')).toBe(true)
+    expect(dev.server.isAllowedOrigin('http://localhost:3333')).toBe(true)
+    expect(dev.server.isAllowedOrigin('http://localhost:3334')).toBe(true)
+    expect(dev.server.isAllowedOrigin('http://localhost:3401')).toBe(false)
+  })
+
+  it('outside dev mode only the server port', () => {
+    expect(plain.server.DEV_MODE).toBe(false)
+    expect(plain.server.isAllowedOrigin('http://localhost:3334')).toBe(true)
+    for (const port of ['3400', '3333', '3401']) expect(plain.server.isAllowedOrigin(`http://localhost:${port}`), port).toBe(false)
   })
 })

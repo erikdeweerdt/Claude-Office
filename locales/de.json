@@ -222,7 +222,6 @@
       "notHooked": "{count} ohne Hooks",
       "needYou_one": "{count} braucht dich",
       "needYou_other": "{count} brauchen dich",
-      "readOnlyHint": "Schreibgeschützt: Diese Seite hat kein (oder ein altes) Office-Token, also zeigt der Server das Büro\nohne Prompts, Antworten oder Befehlszeilen, und Freigabe-Dialoge werden im Terminal beantwortet.\nÖffne den Link, den der Server beim Start ausgegeben hat, oder führe {command} im Checkout aus:\nDas öffnet das Büro mit dem Token, das dieser Browser sich dann merkt.",
       "connection": {
         "connecting": "verbinde…",
         "online": "online",

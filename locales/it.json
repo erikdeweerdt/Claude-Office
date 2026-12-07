@@ -222,7 +222,6 @@
       "notHooked": "{count} senza hook",
       "needYou_one": "{count} aspetta te",
       "needYou_other": "{count} aspettano te",
-      "readOnlyHint": "Sola lettura: questa pagina non ha il token dell'ufficio (o ne ha uno vecchio), quindi il server mostra l'ufficio\nsenza prompt, risposte o righe di comando, e ai dialoghi di permesso si risponde nel terminale.\nApri il link che il server ha stampato all'avvio, o esegui {command} nel checkout:\napre l'ufficio con il token, che poi questo browser ricorda.",
       "connection": {
         "connecting": "connessione…",
         "online": "online",

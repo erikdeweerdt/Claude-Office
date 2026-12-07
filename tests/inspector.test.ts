@@ -11,7 +11,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
-import { loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, getSigned, loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
 
 const AT = '2026-10-14T19:05:35.842Z'
 
@@ -51,7 +51,7 @@ describe('GET /agents/:id for a worker', () => {
   afterAll(() => removeOffice(office))
 
   it('404 for an id nobody has', async () => {
-    const res = await request(office.server.app).get('/agents/agent-nobody')
+    const res = await getAuthed(office.server, '/agents/agent-nobody')
     expect(res.status).toBe(404)
     expect(res.body).toEqual({ error: 'Unknown agent' })
   })
@@ -64,7 +64,7 @@ describe('GET /agents/:id for a worker', () => {
     expect((await postEvent(office.server, { type: 'agent_spawned', ...ev, agent: { id: 'agent-w1', name: 'Tester', role: 'test-engineer', task: 'Write tests for the parser', agentType: 'general-purpose', background: true, parentSubagentId: 'sub-p' } })).status).toBe(200)
     await postEvent(office.server, { type: 'agent_linked', ...ev, agentId: 'agent-w1', subagentId: 'sub-w1' })
 
-    const fresh = (await request(office.server.app).get('/agents/agent-w1')).body
+    const fresh = (await getAuthed(office.server, '/agents/agent-w1')).body
     expect(fresh.history).toEqual([])
     expect(fresh.toolCounts).toEqual({})
     expect(fresh.state).toBe('new-hire')
@@ -107,14 +107,18 @@ describe('GET /agents/:id for a worker', () => {
     ])
     expect(body.transcriptPath).toBeUndefined()  // the path itself stays on the server
 
-    // Who gets the tail: the office page (UI token, above) and a token holder;
-    // nobody else, though the rest of the card — history, counts, stats — is
-    // the same for everyone (tool names and status lines, as on GET /agents)
+    // Who gets the tail: the office page (UI token, above) and a token holder.
+    // Nobody else gets the card at all; a request signature (the hook's
+    // credential: past the token check, but no bearer) gets the card without
+    // the tail: history, counts, stats, tool names and status lines, as on GET /agents
     const fileToken = (await inspect(office.server, 'agent-w1', office.server.AUTH_TOKEN)).body
     expect(fileToken.transcript).toEqual(body.transcript)
     for (const token of [undefined, 'not-the-token']) {
-      const res = await inspect(office.server, 'agent-w1', token)
-      expect(res.status).toBe(200)  // the route stays open: a wrong token is no token, not a 401
+      expect((await inspect(office.server, 'agent-w1', token)).status).toBe(401)
+    }
+    {
+      const res = await getSigned(office.server, '/agents/agent-w1')
+      expect(res.status).toBe(200)
       expect(res.body.transcriptAvailable).toBe(false)
       expect(res.body.transcriptReason).toBe('needs the office token')
       expect(res.body.transcript).toBeUndefined()
@@ -125,13 +129,13 @@ describe('GET /agents/:id for a worker', () => {
     }
 
     // The same card by the Claude subagent id
-    expect((await request(office.server.app).get('/agents/sub-w1')).body.id).toBe('agent-w1')
+    expect((await getAuthed(office.server, '/agents/sub-w1')).body.id).toBe('agent-w1')
     // The parent: spawning the worker was its Agent call; its own file does not exist
     const parent = (await inspect(office.server, 'agent-parent', office.server.UI_TOKEN)).body
     expect(parent.toolCounts).toEqual({ Agent: 1 })
     expect(parent.history).toEqual([expect.objectContaining({ kind: 'tool', tool: 'Agent', text: 'spawned Tester: Write tests for the parser' })])
     // ...and spawning the parent was the session Claude's
-    expect((await request(office.server.app).get('/agents/main-s-insp')).body.toolCounts).toEqual({ Agent: 1 })
+    expect((await getAuthed(office.server, '/agents/main-s-insp')).body.toolCounts).toEqual({ Agent: 1 })
     expect(parent.stats.parent).toBeNull()
     expect(parent.transcriptAvailable).toBe(false)
     expect(parent.transcriptReason).toBe('transcript file not found')
@@ -140,10 +144,10 @@ describe('GET /agents/:id for a worker', () => {
   it('a directed message the agent sends is in its history, and the recipient\'s unread count is in its stats', async () => {
     const sent = await postAuthed(office.server, '/chat/reply', { sender: 'Tester', role: 'test-engineer', text: 'tests are green, over to you', recipient: 'Reviewer' })
     expect(sent.status).toBe(200)
-    const worker = (await request(office.server.app).get('/agents/agent-w1')).body
+    const worker = (await getAuthed(office.server, '/agents/agent-w1')).body
     expect(worker.history.at(-1)).toMatchObject({ kind: 'message', text: 'to Reviewer: tests are green, over to you' })
     expect(worker.toolCounts).toEqual({ Read: 1, Bash: 1 })  // a message is not a tool
-    const parent = (await request(office.server.app).get('/agents/agent-parent')).body
+    const parent = (await getAuthed(office.server, '/agents/agent-parent')).body
     expect(parent.stats.unread).toBe(1)
     expect(parent.unread).toBe(1)
   })
@@ -180,14 +184,14 @@ describe('GET /agents/:id for a worker', () => {
 
     // Working: tokens and model so far, nothing finished-only yet
     await postEvent(office.server, { type: 'agent_working', ...ev, agentId: 'sub-bg', agentType: 'general-purpose', status: 'running: ls /etc', tool: 'Bash' })
-    const working = (await request(office.server.app).get('/agents/agent-bg')).body
+    const working = (await getAuthed(office.server, '/agents/agent-bg')).body
     expect(working.stats).toMatchObject({ tokens: 20676, model: 'claude-haiku-5-5', derived: ['tokens', 'model'] })
     expect(working.stats.durationMs).toBeUndefined()
     expect(working.stats.toolUses).toBeUndefined()
 
     // SubagentStop: a result line and the transcript path, no totals
     await postEvent(office.server, { type: 'agent_completed', ...ev, agentId: 'sub-bg', result: '154 entries' })
-    const done = (await request(office.server.app).get('/agents/agent-bg')).body
+    const done = (await getAuthed(office.server, '/agents/agent-bg')).body
     expect(done.stats).toMatchObject({ tokens: 20676, model: 'claude-haiku-5-5', toolUses: 1, derived: ['tokens', 'durationMs', 'toolUses', 'model'] })
     expect(done.stats.durationMs).toBe(done.stats.completedAt - done.stats.spawnedAt)
 
@@ -212,7 +216,7 @@ describe('GET /agents/:id for a worker', () => {
 
     await postEvent(office.server, { type: 'mcp_call', ...session, server: 'github', tool: 'list_prs' })
     const mcpId = Array.from(office.server.activeAgents.keys()).find(id => id.startsWith('mcp-github-'))!
-    expect((await request(office.server.app).get(`/agents/${mcpId}`)).status).toBe(404)
+    expect((await getAuthed(office.server, `/agents/${mcpId}`)).status).toBe(404)
   })
 })
 
@@ -226,7 +230,7 @@ describe('the history is a ring buffer of 50 and agents.json stays small', () =>
     for (let i = 0; i < 60; i++) {
       await postEvent(office.server, { type: 'agent_working', sessionId: 's-ring', agentId: 'agent-ring', status: `reading file-${i}.ts`, tool: 'Read' })
     }
-    const body = (await request(office.server.app).get('/agents/agent-ring')).body
+    const body = (await getAuthed(office.server, '/agents/agent-ring')).body
     expect(body.history).toHaveLength(50)
     expect(body.history[0].text).toBe('reading file-10.ts')
     expect(body.history.at(-1).text).toBe('reading file-59.ts')
@@ -243,25 +247,25 @@ describe('the history is a ring buffer of 50 and agents.json stays small', () =>
   it('a subagent the office never saw spawned gets a stand-in; that is not an Agent call of the session\'s Claude', async () => {
     await postEvent(office.server, { type: 'session_started', sessionId: 's-rec', project: 'proj', cwd: '/p', source: 'startup' })
     await postEvent(office.server, { type: 'agent_working', sessionId: 's-rec', agentId: 'sub-unseen', agentType: 'general-purpose', status: 'reading a.ts', tool: 'Read' })
-    const standIn = (await request(office.server.app).get('/agents/sub-unseen')).body
+    const standIn = (await getAuthed(office.server, '/agents/sub-unseen')).body
     expect(standIn.id).toBe('agent-sub-unseen')
     expect(standIn.toolCounts).toEqual({ Read: 1 })
-    expect((await request(office.server.app).get('/agents/main-s-rec')).body.toolCounts).toEqual({})
+    expect((await getAuthed(office.server, '/agents/main-s-rec')).body.toolCounts).toEqual({})
   })
 
   it('after a server restart the agent is back (restored) with an empty history: activity is never written to disk', async () => {
     await postEvent(office.server, { type: 'agent_spawned', sessionId: 's-restart', project: 'proj', agent: { id: 'agent-restart', name: 'Agent', role: 'debugger' } })
     await postEvent(office.server, { type: 'agent_working', sessionId: 's-restart', agentId: 'agent-restart', status: 'reading a.ts', tool: 'Read' })
-    expect((await request(office.server.app).get('/agents/agent-restart')).body).toMatchObject({ restored: false, toolCounts: { Read: 1 } })
+    expect((await getAuthed(office.server, '/agents/agent-restart')).body).toMatchObject({ restored: false, toolCounts: { Read: 1 } })
 
     const again = await loadOffice({ dir: office.dir })
-    const back = (await request(again.server.app).get('/agents/agent-restart')).body
+    const back = (await getAuthed(again.server, '/agents/agent-restart')).body
     expect(back).toMatchObject({ id: 'agent-restart', restored: true, history: [], toolCounts: {} })
   })
 
   it('a long status line is clamped to 160 characters in the history', async () => {
     await postEvent(office.server, { type: 'agent_working', sessionId: 's-ring', agentId: 'agent-ring', status: 'x'.repeat(200) })
-    const body = (await request(office.server.app).get('/agents/agent-ring')).body
+    const body = (await getAuthed(office.server, '/agents/agent-ring')).body
     expect(body.history.at(-1).text).toHaveLength(160)
     expect(body.history.at(-1).tool).toBeUndefined()  // no tool name in that phrasing
   })
@@ -279,7 +283,7 @@ describe('the history is a ring buffer of 50 and agents.json stays small', () =>
     }
     expect(office.server.activeAgents.has('agent-ring')).toBe(false)
     expect(office.server.activity.has('agent-ring')).toBe(false)
-    expect((await request(office.server.app).get('/agents/agent-ring')).status).toBe(404)
+    expect((await getAuthed(office.server, '/agents/agent-ring')).status).toBe(404)
   })
 })
 
@@ -299,7 +303,7 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
   const ev = (extra: object) => ({ sessionId: sid, project: 'proj', cwd: '/home/me/proj', transcriptPath: '', ...extra })
 
   it('404 for a session nobody has', async () => {
-    expect((await request(office.server.app).get('/agents/main-nope')).status).toBe(404)
+    expect((await getAuthed(office.server, '/agents/main-nope')).status).toBe(404)
   })
 
   it('answers with the main record, model, crons, its tool counts (main-thread and MCP calls) and its status lines; prompt text only with the token', async () => {
@@ -310,7 +314,8 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
     await postEvent(office.server, { type: 'mcp_call', ...ev({ transcriptPath: sessionTranscript }), server: 'github', tool: 'list_prs' })
     await postEvent(office.server, { type: 'session_turn_end', ...ev({ transcriptPath: sessionTranscript }), text: 'Done, the parser is fixed.', promptId: 'p1', backgroundTasks: [{ id: 'bg1', type: 'subagent', status: 'running', description: 'Count etc' }], crons: 2 })
 
-    const open = await request(office.server.app).get(`/agents/main-${sid}`)
+    // A request signature: past the token check, but no bearer, so no text
+    const open = await getSigned(office.server, `/agents/main-${sid}`)
     expect(open.status).toBe(200)
     const body = open.body
     expect(body).toMatchObject({
@@ -322,7 +327,7 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
     })
     expect(typeof body.stats.spawnedAt).toBe('number')
     expect(typeof body.stats.since).toBe('number')
-    // No token: the prompt and reply text stay out, as on GET /sessions
+    // No bearer: the prompt and reply text stay out, as on GET /sessions
     expect(body.main.lastPrompt).toBeUndefined()
     expect(body.main.lastReply).toBeUndefined()
     expect(typeof body.main.lastPromptAt).toBe('number')
@@ -336,7 +341,7 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
       ['status', null, 'waiting — turn ended, 1 background task(s) still running'],
     ])
 
-    // No token: no transcript either, and the card is told why
+    // No bearer: no transcript either, and the card is told why
     expect(body.transcriptAvailable).toBe(false)
     expect(body.transcriptReason).toBe('needs the office token')
     expect(body.transcript).toBeUndefined()
@@ -357,11 +362,10 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
       expect(withText.toolCounts).toEqual(body.toolCounts)
     }
 
-    // A wrong token is no token: still 200, still no text
+    // A wrong token is no token: no card, no text
     const wrong = await inspect(office.server, `main-${sid}`, 'not-the-token')
-    expect(wrong.status).toBe(200)
-    expect(wrong.body.main.lastPrompt).toBeUndefined()
-    expect(wrong.body.transcriptReason).toBe('needs the office token')
+    expect(wrong.status).toBe(401)
+    expect(JSON.stringify(wrong.body)).not.toContain('Fix the parser')
   })
 
   it('logPrompts off hides the transcript tail and stores no new prompt text; summary brings the tail back at 200 characters', async () => {
@@ -385,8 +389,9 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
     expect(summary.transcript.at(-1).text).toHaveLength(200)
     expect((await postAuthed(office.server, '/settings', { logPrompts: 'full' })).status).toBe(200)
     expect((await inspect(office.server, `main-${sid}`, office.server.UI_TOKEN)).body.transcript.at(-1).text).toHaveLength(600)
-    // Even at full, nothing without a token
-    expect((await inspect(office.server, `main-${sid}`)).body.transcript).toBeUndefined()
+    // Even at full, nothing without a bearer, and no card at all without a token
+    expect((await getSigned(office.server, `/agents/main-${sid}`)).body.transcript).toBeUndefined()
+    expect((await inspect(office.server, `main-${sid}`)).status).toBe(401)
     await postAuthed(office.server, '/settings', { logPrompts: 'summary' })
   })
 
@@ -401,7 +406,7 @@ describe('GET /agents/main-<sessionId> — the session\'s own Claude', () => {
     expect(office.server.activity.has(`main-${sid}`)).toBe(true)
     await postEvent(office.server, { type: 'session_ended', sessionId: sid, reason: 'other' })
     // Ended sessions stay listed a minute; the card still answers with the reset main record
-    const ended = (await request(office.server.app).get(`/agents/main-${sid}`)).body
+    const ended = (await getAuthed(office.server, `/agents/main-${sid}`)).body
     expect(ended.state).toBe('idle')
     expect(ended.session.state).toBe('ended')
   })

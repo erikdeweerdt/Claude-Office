@@ -10,6 +10,7 @@ Run with `npm test` (Vitest, Node environment, `tests/`). CI (`.github/workflows
 - Agent persistence — `agents.json` written on change, restored on a fresh import of the same runtime dir, stale entries dropped (`AGENT_OFFICE_STALE_MINUTES`) — `tests/persistence.test.ts`
 - Chat + A2A — `POST /chat/reply` (recipient, `@Name` mention, self-message, loop budget `AGENT_OFFICE_A2A_LIMIT`), `GET /chat?recipient=`, unread + `POST /chat/inbox/read`, inbox files, `GET /.well-known/agent-card.json`, `GET /a2a/agents`, `POST /a2a` (`message/send` + JSON-RPC errors), `POST /chat` + slash commands — `tests/chat-a2a.test.ts`
 - WebSocket — snapshot on connect, broadcast to all clients, origin rejection — `tests/websocket.test.ts`
+- Every route needs a token, with the Express router enumerated as the table: each route a 401 without a token or with a wrong one, past the check with the office token, and with the UI token unless it takes the office token alone; `GET /health`, the built UI's files and (without a build) `GET /` open; an untokened WebSocket closed with 1008, a tokened one the snapshot; the Vite origin refused outside dev mode and let in with `--dev` or `AGENT_OFFICE_DEV=1`; the tray's signed reads (`tests/require-token.test.ts`)
 - `hooks/agent-tracker.py` (run by `hooks/agent-tracker.sh`) against real Claude Code 2.1.x payloads — `tests/hook-script.test.ts`
 - `hooks/install-hooks.sh` — fresh install, upgrade from PostToolUse-only, idempotent re-run — `tests/install-hooks.test.ts`
 - Rooms — the star of five places, `findRoomPath`, the provisional layouts (every door, spot and waypoint on the floor), open/closed (`DRAWN_ROOMS`, `?rooms=all`) and the room rules — `tests/rooms.test.ts`; the reducer with rooms open and closed (nothing changes with none open, the front door, office → server room leg by leg, MCP workers, the meeting room and its hysteresis, a full room, completing mid-transfer, lunch breaks, the boss hand-over) — `tests/roomTransfer.test.ts`; the floor plan's model and the placement helper's export — `tests/roomSwitcher.test.ts`
@@ -412,13 +413,13 @@ chat text longer than 2000 chars is truncated to 2000
 ```
 Request with Origin: http://evil.com → 403
 Request with no Origin header → allowed (Electron/curl)
-Request with Origin: http://localhost:3333 → allowed
+Request with Origin: http://localhost:3333 → allowed in dev mode (--dev / AGENT_OFFICE_DEV=1), else 403
 ```
 
 #### `isAllowedOrigin`
 ```
 null origin → true
-'http://localhost:3333' → true
+'http://localhost:3333' → true in dev mode, false otherwise
 'http://localhost:3334' → true
 'http://attacker.com' → false
 ```

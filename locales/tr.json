@@ -222,7 +222,6 @@
       "notHooked": "{count} bağlı değil",
       "needYou_one": "{count} seni bekliyor",
       "needYou_other": "{count} seni bekliyor",
-      "readOnlyHint": "Salt okunur: bu sayfanın ofis token'ı yok (ya da eski), bu yüzden sunucu ofisi\nprompt, yanıt veya komut satırları olmadan gösterir ve izin pencereleri terminalde yanıtlanır.\nSunucunun başlarken yazdırdığı bağlantıyı aç ya da checkout'ta {command} çalıştır:\nofisi token ile açar, bu tarayıcı da onu hatırlar.",
       "connection": {
         "connecting": "bağlanıyor…",
         "online": "çevrimiçi",

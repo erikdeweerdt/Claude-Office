@@ -12,7 +12,7 @@ import request from 'supertest'
 import WebSocket from 'ws'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { listen, loadOffice, officeProtocols, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
+import { getAuthed, getUi, listen, loadOffice, officeProtocols, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
 import { reduceOffice, initialOfficeState, MAIN_ROOM, BOSS_ID, type OfficeEnv, type OfficeState, type OfficeEffect, type OfficeAction } from '../src/officeReducer'
 import { mainId } from '../src/mainState'
 import { createAgent } from '../src/agentManager'
@@ -75,7 +75,7 @@ describe('POST /event: signals are checked and clamped', () => {
       signals: [{ kind: 'deploy_rolled_back' }, { kind: 'test_start', target: 'api' }, 'nonsense'],
     })
     expect(mixed.status).toBe(200)
-    const listed = await request(office.server.app).get('/signals?sessionId=s-val')
+    const listed = await getAuthed(office.server, '/signals?sessionId=s-val')
     expect(listed.body.signals.map((s: Message) => s.kind)).toEqual(['test_start'])
   })
 
@@ -108,7 +108,7 @@ describe('the signal rings and GET /signals', () => {
       const signals = Array.from({ length: 8 }, (_, j) => ({ kind: 'build_start', target: `pkg${i * 8 + j}` }))
       expect((await postEvent(office.server, { type: 'agent_working', sessionId: 's-ring', project: 'mono', status: 'running: make', signals })).status).toBe(200)
     }
-    const res = await request(office.server.app).get('/signals')
+    const res = await getAuthed(office.server, '/signals')
     expect(res.status).toBe(200)
     expect(res.body.signals).toHaveLength(100)
     expect(res.body.signals[0].target).toBe('pkg4')
@@ -125,16 +125,18 @@ describe('the signal rings and GET /signals', () => {
     const mark = Date.now()
     await sleep(5)
     await postEvent(office.server, { type: 'signal', sessionId: 's-b', project: 'web', signals: [{ kind: 'deploy_start', target: 'web' }] })
-    const after = await request(office.server.app).get(`/signals?since=${mark}`)
+    const after = await getAuthed(office.server, `/signals?since=${mark}`)
     expect(after.body.signals.map((s: Message) => s.kind)).toEqual(['deploy_start'])
     const sa = await request(office.server.app).get('/signals?sessionId=s-a').set('Authorization', `Bearer ${office.server.AUTH_TOKEN}`)
     expect(sa.body.signals).toEqual([expect.objectContaining({ kind: 'test_failed', target: 'api', detail: '3 failing', sessionId: 's-a', project: 'api' })])
-    expect((await request(office.server.app).get('/signals?sessionId=nobody')).body.signals).toEqual([])
+    expect((await getAuthed(office.server, '/signals?sessionId=nobody')).body.signals).toEqual([])
   })
 
-  it('is open like GET /sessions; the command each came from, and its output (error, detail), only with the office token', async () => {
+  it('needs a token like GET /sessions; the command each came from, and its output (error, detail), only with the office token', async () => {
     await postEvent(office.server, { type: 'signal', sessionId: 's-cmd', signals: [{ kind: 'deploy_fail', target: 'api', branch: 'main', command: 'VERCEL_TOKEN=abc vercel deploy --prod', error: 'Error: token abc rejected', detail: '1 failing', exitCode: 1 }] })
-    const open = await request(office.server.app).get('/signals?sessionId=s-cmd')
+    expect((await request(office.server.app).get('/signals?sessionId=s-cmd')).status).toBe(401)
+    // The office page's UI token: the signal, not what the command printed
+    const open = await getUi(office.server, '/signals?sessionId=s-cmd')
     expect(open.status).toBe(200)
     expect(open.body.signals[0]).toMatchObject({ kind: 'deploy_fail', target: 'api', branch: 'main', exitCode: 1 })
     for (const field of ['command', 'error', 'detail']) expect(open.body.signals[0]).not.toHaveProperty(field)
@@ -147,7 +149,7 @@ describe('the signal rings and GET /signals', () => {
     const saved = readFileSync(join(office.dir, 'agents.json'), 'utf8')
     expect(saved).toContain('s-persist')
     expect(saved).not.toContain('deploy_start')
-    const sessions = await request(office.server.app).get('/sessions')
+    const sessions = await getAuthed(office.server, '/sessions')
     expect(JSON.stringify(sessions.body)).not.toContain('deploy_start')
   })
 })
@@ -215,18 +217,18 @@ describe('signal broadcasts and the WS snapshot', () => {
     expect(res.status).toBe(200)
     const sig = await client.next(m => m.type === 'signal' && m.sessionId === 's-worker')
     expect(sig).toMatchObject({ kind: 'test_failed', agentId: 'agent-toolu_W', agentName: 'Tester', detail: '3 failing' })
-    const card = await request(office.server.app).get('/agents/agent-toolu_W')
+    const card = await getAuthed(office.server, '/agents/agent-toolu_W')
     expect(card.body.history.map((h: Message) => h.text)).toContain('test_failed api (exit 1)')
   })
 
-  it('the inspector history (open without a token) never carries a signal\'s error line or detail', async () => {
+  it('the inspector history (shown to any token, the UI token too) never carries a signal\'s error line or detail', async () => {
     const secret = "fatal: Authentication failed for 'https://deploy:ghp_SECRET123@github.com/acme/api.git/'"
     const res = await postEvent(office.server, {
       type: 'signal', sessionId: 's-leak', project: 'api',
       signals: [{ kind: 'push_failed', target: 'api', branch: 'main', toDefault: true, error: secret, detail: 'rejected', exitCode: 128 }],
     })
     expect(res.status).toBe(200)
-    const card = await request(office.server.app).get('/agents/main-s-leak')
+    const card = await getAuthed(office.server, '/agents/main-s-leak', office.server.UI_TOKEN)
     const history = JSON.stringify(card.body.history)
     expect(history).toContain('push_failed api → main (exit 128)')
     expect(history).not.toContain('ghp_SECRET123')

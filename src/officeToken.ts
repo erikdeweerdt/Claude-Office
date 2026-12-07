@@ -18,8 +18,9 @@
  * per OS user — and puts the address back without it (history.replaceState),
  * so it is not left in the address bar, the history or a bookmark. The
  * server reuses the token across restarts, so a page that has it keeps
- * working; after `npm run rotate-token` the page drops to read-only until
- * the new link is opened.
+ * working; after `npm run rotate-token` the server refuses the page (it
+ * shows the "open the link" notice, and nothing else) until the new link is
+ * opened.
  *
  * The WebSocket presents it at every (re)connect as a subprotocol value
  * (officeWsProtocols): browsers cannot set headers on a WebSocket, and a
@@ -39,6 +40,8 @@ export const TOKEN_PATTERN = /^[0-9a-f]{64}$/
 export const WS_PROTOCOL = 'agent-office'
 /** The subprotocol that carries the token (server/index.js WS_TOKEN_PROTOCOL_PREFIX). */
 export const WS_TOKEN_PROTOCOL_PREFIX = 'agent-office.token.'
+/** The reason the server closes a WebSocket with (code 1008) that brought no valid token (server/index.js WS_TOKEN_REQUIRED). */
+export const WS_TOKEN_REQUIRED = 'Office token required'
 
 /** The parts of Storage the helpers use. */
 export interface TokenStorage {

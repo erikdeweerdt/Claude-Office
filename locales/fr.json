@@ -222,7 +222,6 @@
       "notHooked": "{count} sans hooks",
       "needYou_one": "{count} a besoin de toi",
       "needYou_other": "{count} ont besoin de toi",
-      "readOnlyHint": "Lecture seule : cette page n'a pas de token du bureau (ou un ancien), donc le serveur montre le bureau\nsans prompts, réponses ni lignes de commande, et les demandes de permission se règlent dans le terminal.\nOuvre le lien affiché par le serveur au démarrage, ou lance {command} dans le checkout :\nil ouvre le bureau avec le token, que ce navigateur retient ensuite.",
       "connection": {
         "connecting": "connexion…",
         "online": "en ligne",

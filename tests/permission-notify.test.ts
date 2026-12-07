@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import request from 'supertest'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { loadOffice, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, postEvent, removeOffice, type Office } from './helpers'
 import {
   PERMISSION_NOTIFY_DELAY_MS, PERMISSION_NOTIFY_THROTTLE_MS, PERMISSION_NOTIFY_TITLE,
   createPermissionNotifier, permissionNotificationText,
@@ -190,7 +190,7 @@ describe('the notifyPermissions setting', () => {
 
   it('defaults to on, takes the UI token, validates, persists and survives a restart', async () => {
     office = await loadOffice()
-    expect((await request(office.server.app).get('/settings')).body).toMatchObject({ notifyPermissions: true })
+    expect((await getAuthed(office.server, '/settings')).body).toMatchObject({ notifyPermissions: true })
     const ui = (token: string, body: unknown) => request(office.server.app).post('/settings').set('Authorization', `Bearer ${token}`).send(body as object)
     expect((await request(office.server.app).post('/settings').send({ notifyPermissions: false })).status).toBe(401)
     expect((await ui(office.server.UI_TOKEN, { notifyPermissions: 'off' })).status).toBe(400)

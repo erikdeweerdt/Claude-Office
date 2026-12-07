@@ -251,6 +251,25 @@ function officeProofMatches(token, challenge, proof) {
   return timingSafeEqual(expected, Buffer.from(proof, 'hex'))
 }
 
+/**
+ * The headers that sign a GET with the office token the way the hook signs
+ * its requests (server/index.js requestSignature): X-Office-Timestamp and
+ * X-Office-Signature = HMAC-SHA256(token, 'GET\n' + path + '\n' + timestamp + '\n').
+ * The tray reads /agents and /sessions this way rather than with a bearer
+ * header: whatever holds the port gets a signature for that one GET and
+ * minute, never the token. `{}` without a token (the server then answers 401).
+ * @param {string | null} token the office token
+ * @param {string} path the request path with its query, as the server sees it
+ * @param {number} [now] ms epoch (tests pass one)
+ * @returns {Record<string, string>}
+ */
+function signedGetHeaders(token, path, now = Date.now()) {
+  if (typeof token !== 'string' || !OFFICE_TOKEN_PATTERN.test(token)) return {}
+  const ts = String(now)
+  const sig = require('crypto').createHmac('sha256', token).update(`GET\n${path}\n${ts}\n`).digest('hex')
+  return { 'X-Office-Timestamp': ts, 'X-Office-Signature': sig }
+}
+
 /** A fresh /health challenge: 16 random bytes as hex. */
 function healthChallenge() {
   return require('crypto').randomBytes(16).toString('hex')
@@ -487,8 +506,8 @@ function writeWindowState(file, state) {
 
 /**
  * What the tray shows, from `GET /agents` ({ agents: [...] }) and
- * `GET /sessions` ({ sessions: [...] }); either may be null when the request
- * failed. Returns null when neither answered (server not reachable).
+ * `GET /sessions` ({ sessions: [...] }), both signed with the office token
+ * (signedGetHeaders); either may be null when the request failed. Returns null when neither answered (server not reachable).
  *
  *   agents   subagents in the office (not completed)
  *   sessions live Claude Code sessions (each one's own Claude is `main`)
@@ -668,6 +687,7 @@ module.exports = {
   serverUrls,
   classifyHealth,
   officeProofMatches,
+  signedGetHeaders,
   healthChallenge,
   classifyIndex,
   serverPlan,

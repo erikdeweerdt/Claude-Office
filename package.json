@@ -39,7 +39,7 @@
   "scripts": {
     "dev": "vite",
     "dev:electron": "concurrently \"vite\" \"sleep 2 && electron .\"",
-    "dev:all": "concurrently \"node server/index.js\" \"vite\"",
+    "dev:all": "concurrently \"node server/index.js --dev\" \"vite\"",
     "build": "tsc && vite build",
     "build:electron": "vite build && electron-builder",
     "pack": "vite build && electron-builder --dir",

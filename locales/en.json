@@ -221,7 +221,7 @@
       "notHooked": "{count} not hooked",
       "needYou_one": "{count} needs you",
       "needYou_other": "{count} need you",
-      "readOnlyHint": "Read-only: this page has no office token (or an old one), so the server shows the office\nwithout prompts, replies or command lines, and permission dialogs are answered in the terminal.\nOpen the link the server printed when it started, or run {command} in the checkout:\nit opens the office with the token, which this browser then remembers.",
+      "readOnlyHint": "This page has no office token (or an old one), so the server shows it nothing:\nno agents, sessions, chat or permission dialogs.\nOpen the link the server printed when it started, or run {command} in the checkout:\nit opens the office with the token, which this browser then remembers.",
       "connection": {
         "connecting": "connecting…",
         "online": "online",

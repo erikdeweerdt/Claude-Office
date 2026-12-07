@@ -1,11 +1,12 @@
 /**
  * ws://.../ws — snapshot on connect, broadcast of events, origin checks.
+ * Every socket here presents the office token (tests/ws-auth.test.ts has the refused ones).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, postAuthed, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
+import { listen, loadOffice, officeProtocols, postAuthed, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
 
 type Message = Record<string, any>
 
@@ -16,9 +17,9 @@ interface Client {
   closed: Promise<{ code: number; reason: string }>
 }
 
-function connect(url: string, headers: Record<string, string> = {}): Promise<Client> {
+function connect(url: string, protocols: string[], headers: Record<string, string> = {}): Promise<Client> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { headers })
+    const ws = new WebSocket(url, protocols, { headers })
     const queue: Message[] = []
     const waiters: Array<{ pred: (m: Message) => boolean; resolve: (m: Message) => void }> = []
     // Attach before 'open' so the snapshot can never be missed
@@ -62,11 +63,11 @@ describe('WebSocket /ws', () => {
   })
 
   it('sends a snapshot with activeAgents and mcpServers on connect', async () => {
-    const client = await connect(url)
+    const client = await connect(url, officeProtocols(office.server))
     clients.push(client.ws)
 
     // First what this connection may see (tests/ws-auth.test.ts has the rest), then the snapshot
-    expect(await client.next()).toEqual({ type: 'auth', trusted: false })
+    expect(await client.next()).toEqual({ type: 'auth', trusted: true })
     const snapshot = await client.next()
     expect(snapshot.type).toBe('snapshot')
     expect(snapshot.activeAgents).toEqual([expect.objectContaining({ id: 'agent-ws-1', name: 'Debugger', state: 'new-hire' })])
@@ -80,8 +81,8 @@ describe('WebSocket /ws', () => {
   })
 
   it('broadcasts a POSTed event (and its chat announcement) to every connected client', async () => {
-    const a = await connect(url)
-    const b = await connect(url)
+    const a = await connect(url, officeProtocols(office.server))
+    const b = await connect(url, officeProtocols(office.server))
     clients.push(a.ws, b.ws)
     await a.next(m => m.type === 'snapshot')
     await b.next(m => m.type === 'snapshot')
@@ -107,21 +108,24 @@ describe('WebSocket /ws', () => {
   })
 
   it('closes connections from a disallowed origin with 1008', async () => {
-    const client = await connect(url, { Origin: 'http://evil.example' })
+    const client = await connect(url, officeProtocols(office.server), { Origin: 'http://evil.example' })
     clients.push(client.ws)
     await expect(client.closed).resolves.toEqual({ code: 1008, reason: 'Forbidden origin' })
   })
 
-  it('accepts the dev-server origin', async () => {
-    const client = await connect(url, { Origin: 'http://localhost:3333' })
+  it('accepts the server\'s own origin; the dev-server origin only in dev mode (tests/require-token.test.ts)', async () => {
+    const client = await connect(url, officeProtocols(office.server), { Origin: `http://127.0.0.1:${office.server.PORT}` })
     clients.push(client.ws)
     const snapshot = await client.next(m => m.type === 'snapshot')
     expect(snapshot.type).toBe('snapshot')
+    const vite = await connect(url, officeProtocols(office.server), { Origin: 'http://localhost:3333' })
+    clients.push(vite.ws)
+    await expect(vite.closed).resolves.toEqual({ code: 1008, reason: 'Forbidden origin' })
   })
 
   it('a furniture tap from one page reaches the others; anything off the list, or too soon after, is dropped', async () => {
-    const tapper = await connect(url)
-    const watcher = await connect(url)
+    const tapper = await connect(url, officeProtocols(office.server))
+    const watcher = await connect(url, officeProtocols(office.server))
     clients.push(tapper.ws, watcher.ws)
     await watcher.next(m => m.type === 'snapshot')
 
@@ -144,14 +148,17 @@ describe('HTTP origin check', () => {
   beforeAll(async () => { office = await loadOffice() })
   afterAll(() => removeOffice(office))
 
-  it('returns 403 for a disallowed origin and allows localhost:3333 or no origin', async () => {
-    const evil = await request(office.server.app).get('/health').set('Origin', 'http://evil.example')
-    expect(evil.status).toBe(403)
-    expect(evil.body).toEqual({ error: 'Forbidden origin' })
+  it('returns 403 for a disallowed origin (the Vite one too, outside dev mode) and allows the server\'s own origin or no origin', async () => {
+    for (const origin of ['http://evil.example', 'http://localhost:3333']) {
+      const refused = await request(office.server.app).get('/health').set('Origin', origin)
+      expect(refused.status, origin).toBe(403)
+      expect(refused.body).toEqual({ error: 'Forbidden origin' })
+    }
 
-    const dev = await request(office.server.app).get('/health').set('Origin', 'http://localhost:3333')
-    expect(dev.status).toBe(200)
-    expect(dev.headers['access-control-allow-origin']).toBe('http://localhost:3333')
+    const own = `http://127.0.0.1:${office.server.PORT}`
+    const page = await request(office.server.app).get('/health').set('Origin', own)
+    expect(page.status).toBe(200)
+    expect(page.headers['access-control-allow-origin']).toBe(own)
 
     const curl = await request(office.server.app).get('/health')
     expect(curl.status).toBe(200)

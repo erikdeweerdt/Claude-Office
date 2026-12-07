@@ -6,8 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
-import request from 'supertest'
-import { loadOffice, postAuthed, removeOffice, spawnAgent, type Office, type OfficeServer } from './helpers'
+import { getAuthed, loadOffice, postAuthed, postUi, removeOffice, spawnAgent, type Office, type OfficeServer } from './helpers'
 
 function spawnPair(server: OfficeServer) {
   spawnAgent(server, { id: 'agent-rev', name: 'Reviewer', role: 'code-reviewer', task: 'review auth.ts' })
@@ -19,7 +18,7 @@ function readInbox(dir: string, slug: string) {
 }
 
 async function unreadOf(server: OfficeServer, id: string) {
-  const res = await request(server.app).get('/agents')
+  const res = await getAuthed(server, '/agents')
   return res.body.agents.find((a: any) => a.id === id)?.unread
 }
 
@@ -39,7 +38,7 @@ describe('POST /chat/reply', () => {
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ ok: true, id: expect.any(Number), recipient: 'Debugger', delivered: true })
 
-    const chat = await request(office.server.app).get('/chat').query({ recipient: 'Debugger' })
+    const chat = await getAuthed(office.server, '/chat').query({ recipient: 'Debugger' })
     expect(chat.body.messages).toEqual([expect.objectContaining({
       id: res.body.id,
       sender: 'Reviewer',
@@ -61,7 +60,7 @@ describe('POST /chat/reply', () => {
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ recipient: 'Debugger', delivered: true })
 
-    const chat = await request(office.server.app).get('/chat').query({ recipient: 'Debugger' })
+    const chat = await getAuthed(office.server, '/chat').query({ recipient: 'Debugger' })
     const stored = chat.body.messages.find((m: any) => m.id === res.body.id)
     expect(stored).toMatchObject({ text: 'the retry loop looks wrong', recipient: 'Debugger', msg_type: 'message' })
 
@@ -69,7 +68,7 @@ describe('POST /chat/reply', () => {
     const nobody = await postAuthed(office.server, '/chat/reply', { sender: 'Reviewer', text: '@Nobody hi there' })
     expect(nobody.status).toBe(200)
     expect(nobody.body).toMatchObject({ recipient: null, delivered: false })
-    const all = await request(office.server.app).get('/chat')
+    const all = await getAuthed(office.server, '/chat')
     expect(all.body.messages.find((m: any) => m.id === nobody.body.id)).toMatchObject({ text: '@Nobody hi there', recipient: null })
   })
 
@@ -97,14 +96,14 @@ describe('POST /chat/reply', () => {
     await postAuthed(office.server, '/chat/reply', { sender: 'Debugger', recipient: 'Reviewer', text: 'for the reviewer' })
     await postAuthed(office.server, '/chat/reply', { sender: 'Claude', text: 'for everyone' })
 
-    const forReviewer = await request(office.server.app).get('/chat').query({ recipient: 'reviewer' })
+    const forReviewer = await getAuthed(office.server, '/chat').query({ recipient: 'reviewer' })
     expect(forReviewer.body.messages.map((m: any) => m.text)).toEqual(['for the reviewer'])
 
-    const forDebugger = await request(office.server.app).get('/chat').query({ recipient: 'Debugger' })
+    const forDebugger = await getAuthed(office.server, '/chat').query({ recipient: 'Debugger' })
     expect(forDebugger.body.messages.every((m: any) => m.recipient === 'Debugger')).toBe(true)
     expect(forDebugger.body.messages.map((m: any) => m.text)).not.toContain('for everyone')
 
-    const everything = await request(office.server.app).get('/chat')
+    const everything = await getAuthed(office.server, '/chat')
     expect(everything.body.messages.map((m: any) => m.text)).toContain('for everyone')
   })
 })
@@ -125,7 +124,7 @@ describe('unread badges and the inbox', () => {
     await postAuthed(office.server, '/chat/reply', { sender: 'Reviewer', recipient: 'Debugger', text: 'two' })
     expect(await unreadOf(office.server, 'agent-dbg')).toBe(2)
     // A2A cards carry the same counter
-    const cards = await request(office.server.app).get('/a2a/agents')
+    const cards = await getAuthed(office.server, '/a2a/agents')
     expect(cards.body.agents.find((c: any) => c.metadata.officeId === 'agent-dbg').metadata.unread).toBe(2)
 
     // unread survives a restart via agents.json
@@ -137,7 +136,7 @@ describe('unread badges and the inbox', () => {
     expect(read.body).toEqual({ ok: true })
     expect(await unreadOf(office.server, 'agent-dbg')).toBe(0)
 
-    const chat = await request(office.server.app).get('/chat').query({ recipient: 'Debugger' })
+    const chat = await getAuthed(office.server, '/chat').query({ recipient: 'Debugger' })
     expect(chat.body.messages).toHaveLength(2)
     for (const m of chat.body.messages) expect(m.read_at).toBeTypeOf('number')
   })
@@ -179,7 +178,7 @@ describe('A2A loop budget', () => {
     expect((await send('Reviewer', 'Tester', 'hello?')).status).toBe(200)
 
     // Nothing was stored for the blocked message
-    const chat = await request(office.server.app).get('/chat').query({ recipient: 'Reviewer' })
+    const chat = await getAuthed(office.server, '/chat').query({ recipient: 'Reviewer' })
     expect(chat.body.messages.map((m: any) => m.text)).toEqual(['2'])
   })
 })
@@ -202,7 +201,7 @@ describe('GET /agents', () => {
     office.server.processEvent({ type: 'agent_completed', agentId: 'agent-done', result: 'ok' })
     vi.useRealTimers()
 
-    const res = await request(office.server.app).get('/agents')
+    const res = await getAuthed(office.server, '/agents')
     expect(res.status).toBe(200)
     expect(res.body.agents).toEqual([
       {
@@ -232,7 +231,7 @@ describe('A2A protocol surface', () => {
   })
 
   it('serves the office agent card', async () => {
-    const res = await request(office.server.app).get('/.well-known/agent-card.json')
+    const res = await getAuthed(office.server, '/.well-known/agent-card.json')
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({
       protocolVersion: '0.3.0',
@@ -245,7 +244,7 @@ describe('A2A protocol surface', () => {
   })
 
   it('serves one card per live agent', async () => {
-    const res = await request(office.server.app).get('/a2a/agents')
+    const res = await getAuthed(office.server, '/a2a/agents')
     expect(res.status).toBe(200)
     expect(res.body.agents).toEqual([
       expect.objectContaining({ name: 'Reviewer', description: 'review auth.ts', skills: [expect.objectContaining({ id: 'code-reviewer' })], metadata: { officeId: 'agent-rev', state: 'new-hire', unread: 0 } }),
@@ -269,7 +268,7 @@ describe('A2A protocol surface', () => {
     })
 
     const id = Number(res.body.result.messageId)
-    const chat = await request(office.server.app).get('/chat').query({ recipient: 'Debugger' })
+    const chat = await getAuthed(office.server, '/chat').query({ recipient: 'Debugger' })
     expect(chat.body.messages).toEqual([expect.objectContaining({ id, sender: 'Reviewer', msg_type: 'review_request' })])
     expect(readInbox(office.dir, 'debugger').id).toBe(id)
     expect(await unreadOf(office.server, 'agent-dbg')).toBe(1)
@@ -313,19 +312,19 @@ describe('POST /chat (office UI)', () => {
   afterAll(() => removeOffice(office))
 
   it('stores the message and writes last-chat under the runtime dir', async () => {
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: 'hello office' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: 'hello office' })
     expect(res.status).toBe(200)
     expect(existsSync(join(office.dir, 'last-chat'))).toBe(true)
     expect(JSON.parse(readFileSync(join(office.dir, 'last-chat'), 'utf8'))).toMatchObject({ sender: 'Boss', text: 'hello office' })
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     expect(chat.body.messages).toEqual([expect.objectContaining({ sender: 'Boss', text: 'hello office', is_system: 0 })])
   })
 
   it('answers slash commands with a system message', async () => {
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/status' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: '/status' })
     expect(res.status).toBe(200)
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     expect(chat.body.messages.at(-1)).toMatchObject({ sender: 'system', is_system: 1, text: expect.stringContaining('0 agents active') })
   })
 })
