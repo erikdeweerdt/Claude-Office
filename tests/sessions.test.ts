@@ -503,7 +503,7 @@ describe('WebSocket snapshot', () => {
       expect.objectContaining({ id: ALPHA.sessionId, project: 'alpha', title: 'Neutral session title', source: 'startup', state: 'active', agentIds: ['agent-a1'], agentCount: 1 }),
       expect.objectContaining({ id: BETA.sessionId, project: 'beta', source: 'implicit', state: 'active', agentCount: 0, lastStatus: 'reading App.tsx' }),
     ])
-    const inspector = await request(office.server.app).get(`/agents/main-${ALPHA.sessionId}`)
+    const inspector = await getAuthed(office.server, `/agents/main-${ALPHA.sessionId}`)
     expect(inspector.body).toMatchObject({ title: 'Neutral session title', session: { title: 'Neutral session title' } })
   })
 })
