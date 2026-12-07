@@ -372,6 +372,20 @@ describe('watch-only mode after full mode has run in the same office: nothing ch
     expect((await request(base).get('/')).text).toBe(INDEX_HTML)
   })
 
+  it('sets security headers on the page, an API 404 and a missing page', async () => {
+    const responses = [
+      await request(base).get('/'),
+      await request(base).get('/health'),
+      await request(base).get('/not-found'),
+    ]
+    for (const res of responses) {
+      expect(res.headers['content-security-policy']).toContain(`ws://127.0.0.1:${lan.port}`)
+      expect(res.headers['referrer-policy']).toBe('no-referrer')
+      expect(res.headers['x-content-type-options']).toBe('nosniff')
+      expect(res.headers['x-frame-options']).toBe('DENY')
+    }
+  })
+
   it('still answers every API route 404, also with the phone secret', async () => {
     const bearer = `Bearer ${secret}`
     for (const [method, path] of [...PAGE_REQUESTS, ...OFF_LIST]) {
@@ -436,6 +450,20 @@ describe('the full-mode listener', () => {
     await new Promise<void>(res => office.server.httpServer.close(() => res()))
     removeOffice(office)
     rmSync(uiDir, { recursive: true, force: true })
+  })
+
+  it('sets security headers on the page, an API response and a 404', async () => {
+    const responses = [
+      await phone('get', '/'),
+      await phone('get', '/health'),
+      await phone('get', '/not-found'),
+    ]
+    for (const res of responses) {
+      expect(res.headers['content-security-policy']).toContain(`wss://127.0.0.1:${lan.port}`)
+      expect(res.headers['referrer-policy']).toBe('no-referrer')
+      expect(res.headers['x-content-type-options']).toBe('nosniff')
+      expect(res.headers['x-frame-options']).toBe('DENY')
+    }
   })
 
   it('the phone secret: 64 hex digits in a 0600 file, a third secret, carried in the link\'s fragment', () => {

@@ -1791,6 +1791,27 @@ function validateEvent(body) {
 // ---------------------------------------------------------------------------
 
 const app = express()
+const CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; media-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+// index.html has an inline style block and the React UI uses style props.
+// PlacementHelper uses a data: SVG image. LAN listeners add their own socket
+// origin because their pages connect to ws or wss on that listener.
+function setSecurityHeaders(res, csp = CONTENT_SECURITY_POLICY) {
+  res.setHeader('Content-Security-Policy', csp)
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('X-Frame-Options', 'DENY')
+}
+
+function lanContentSecurityPolicy(scheme, state) {
+  const socketOrigin = `${scheme}://${state.host}:${state.port}`
+  return CONTENT_SECURITY_POLICY.replace("connect-src 'self'", `connect-src 'self' ${socketOrigin}`)
+}
+
+app.use((req, res, next) => {
+  setSecurityHeaders(res, res.getHeader('Content-Security-Policy') ?? CONTENT_SECURITY_POLICY)
+  next()
+})
 
 // JSON bodies: 10 KiB is plenty for a chat line or a tool event, but a
 // session_prompt / session_turn_end carries up to MAX_TEXT_LEN characters of
@@ -3953,7 +3974,7 @@ setInterval(() => sweepStale(), 5 * 60_000).unref()
 // ---------------------------------------------------------------------------
 
 if (UI_AVAILABLE) {
-  app.use(express.static(UI_DIR))
+  app.use(express.static(UI_DIR, { redirect: false }))
 } else {
   app.get('/', (_req, res) => {
     res.status(404).json({
@@ -3962,10 +3983,15 @@ if (UI_AVAILABLE) {
   })
 }
 
+app.use((req, res) => {
+  setSecurityHeaders(res, res.getHeader('Content-Security-Policy') ?? CONTENT_SECURITY_POLICY)
+  res.status(404).type('text').send(`Cannot ${req.method} ${req.path}`)
+})
+
 // ---------------------------------------------------------------------------
 // Errors — registered last, after every route and the static UI (a route
-// added below this line is not covered). Only errors come here: a request
-// nothing matched still falls through to Express's plain 404.
+// added below this line is not covered). The 404 above keeps Express's
+// fallback handler from replacing the office's Content-Security-Policy.
 // ---------------------------------------------------------------------------
 
 const BODY_ERROR_MESSAGES = {
@@ -4426,10 +4452,9 @@ function createLanApp(state) {
   const lanApp = express()
   lanApp.disable('x-powered-by')
   lanApp.use((req, res, next) => {
+    setSecurityHeaders(res, lanContentSecurityPolicy('ws', state))
     if (!lanHostOk(req.headers.host, state.host, state.port)) return res.status(421).json({ error: 'Forbidden host' })
     if (!lanOriginOk(req.headers.origin, state.host, state.port)) return res.status(403).json({ error: 'Forbidden origin' })
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Referrer-Policy', 'no-referrer')
     next()
   })
   // Reads of the built UI only: no POST, no OPTIONS, no API route
@@ -4583,10 +4608,9 @@ function createLanFullApp(state) {
 
   // --- 1 + 2: Host and Origin -------------------------------------------
   lanApp.use((req, res, next) => {
+    setSecurityHeaders(res, lanContentSecurityPolicy('wss', state))
     if (!lanFullHostOk(req.headers.host, state.host, state.port)) return res.status(421).json({ error: 'Forbidden host' })
     if (!lanFullOriginOk(req.headers.origin, state.host, state.port)) return res.status(403).json({ error: 'Forbidden origin' })
-    res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Referrer-Policy', 'no-referrer')
     next()
   })
 

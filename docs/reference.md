@@ -634,6 +634,12 @@ a shared host. Loopback is not user-isolated — any local process can reach the
 port, open the WebSocket and send any `Origin` or `Host` header it likes
 (`Origin` only binds browsers). Three separate defences follow from that:
 
+Every HTTP response from the loopback server and both LAN listeners, including
+static files and 404s, carries a Content Security Policy,
+`Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and
+`X-Frame-Options: DENY`. A LAN policy also allows its own WebSocket origin for
+the page's live connection.
+
 - **Browsers on other origins** are kept out by the origin allowlist, which
   refuses every origin but the loopback UI (the Vite port, 3333, and the
   server's own port, 3334 or `AGENT_OFFICE_PORT`) with a 403 or a 1008 close,

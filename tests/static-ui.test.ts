@@ -48,6 +48,20 @@ describe('built UI served from the server root', () => {
     expect(res.text).toBe(INDEX_HTML)
   })
 
+  it('sets security headers on the page, an API response and a 404', async () => {
+    const responses = [
+      await request(office.server.app).get('/'),
+      await request(office.server.app).get('/health'),
+      await request(office.server.app).get('/not-found'),
+    ]
+    for (const res of responses) {
+      expect(res.headers['content-security-policy']).toContain("default-src 'self'")
+      expect(res.headers['referrer-policy']).toBe('no-referrer')
+      expect(res.headers['x-content-type-options']).toBe('nosniff')
+      expect(res.headers['x-frame-options']).toBe('DENY')
+    }
+  })
+
   it('serves sprites from the same origin', async () => {
     const res = await request(office.server.app).get('/sprites/effects/typing.png')
     expect(res.status).toBe(200)
