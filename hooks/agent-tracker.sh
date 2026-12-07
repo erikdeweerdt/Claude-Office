@@ -5,7 +5,7 @@
 # Claude Code passes hook event JSON on stdin.
 # This script inspects the event and forwards relevant activity to the
 # Agent Office server at http://localhost:3334/event (AGENT_OFFICE_PORT or
-# AGENT_OFFICE_EVENT_URL move it; see SERVER_URL below).
+# AGENT_OFFICE_EVENT_URL moves it only when it is a loopback URL; see SERVER_URL below.
 #
 # Hook events handled:
 #   PreToolUse         — detect Agent tool calls, MCP tool calls, tool activity
@@ -103,12 +103,32 @@
 #   { "type": "command", "command": "/path/to/agent-tracker.sh" }
 # =============================================================================
 
-# Where the office listens: AGENT_OFFICE_EVENT_URL wins, else the port from
-# AGENT_OFFICE_PORT (the same knob the office scripts take), default 3334.
+# Where the office listens: AGENT_OFFICE_EVENT_URL is accepted only for a
+# loopback URL; otherwise use AGENT_OFFICE_PORT, default 3334.
 # The default host is 127.0.0.1, not 'localhost': 'localhost' can resolve to
 # ::1 first (macOS tries IPv6 for it), which would let a squatter on [::1]
 # win the name even while the real office runs on 127.0.0.1.
-SERVER_URL="${AGENT_OFFICE_EVENT_URL:-http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/event}"
+is_loopback_url() {
+    local rest authority port
+    case "$1" in
+        http://127.0.0.1:*/*|http://localhost:*/*|http://\[::1\]:*/*) rest="${1#http://}" ;;
+        *) return 1 ;;
+    esac
+    authority="${rest%%/*}"
+    case "$authority" in
+        127.0.0.1:[0-9]*) port="${authority#127.0.0.1:}" ;;
+        localhost:[0-9]*) port="${authority#localhost:}" ;;
+        \[::1\]:[0-9]*) port="${authority##*:}" ;;
+        *) return 1 ;;
+    esac
+    case "$port" in ''|*[!0-9]*) return 1 ;; esac
+    return 0
+}
+
+SERVER_URL="http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/event"
+if is_loopback_url "${AGENT_OFFICE_EVENT_URL:-}"; then
+    SERVER_URL="$AGENT_OFFICE_EVENT_URL"
+fi
 
 # Read the hook payload from stdin
 PAYLOAD=$(cat)

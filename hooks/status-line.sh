@@ -37,10 +37,29 @@
 # nothing and never blocks the status line.
 # =============================================================================
 
-# Where the office listens: AGENT_OFFICE_STATUS_URL wins, else the port from
-# AGENT_OFFICE_PORT (the same knob as agent-tracker.sh and the office
-# scripts), default 3334
-SERVER_URL="${AGENT_OFFICE_STATUS_URL:-http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/status}"
+# Where the office listens: AGENT_OFFICE_STATUS_URL is accepted only for a
+# loopback URL; otherwise use AGENT_OFFICE_PORT, default 3334.
+is_loopback_url() {
+    local rest authority port
+    case "$1" in
+        http://127.0.0.1:*/*|http://localhost:*/*|http://\[::1\]:*/*) rest="${1#http://}" ;;
+        *) return 1 ;;
+    esac
+    authority="${rest%%/*}"
+    case "$authority" in
+        127.0.0.1:[0-9]*) port="${authority#127.0.0.1:}" ;;
+        localhost:[0-9]*) port="${authority#localhost:}" ;;
+        \[::1\]:[0-9]*) port="${authority##*:}" ;;
+        *) return 1 ;;
+    esac
+    case "$port" in ''|*[!0-9]*) return 1 ;; esac
+    return 0
+}
+
+SERVER_URL="http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}/status"
+if is_loopback_url "${AGENT_OFFICE_STATUS_URL:-}"; then
+    SERVER_URL="$AGENT_OFFICE_STATUS_URL"
+fi
 OFFICE_HOME="${AGENT_OFFICE_HOME:-$HOME/.agent-office}"
 
 MODE="main"

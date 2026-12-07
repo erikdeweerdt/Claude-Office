@@ -1235,6 +1235,17 @@ describe('agent-tracker.sh: the bash wrapper', () => {
     expect((await runScript(read)).args?.[3]).toBe('http://127.0.0.1:3334/event')
     expect((await runScript(read, { AGENT_OFFICE_PORT: '3998' })).args?.[3]).toBe('http://127.0.0.1:3998/event')
     expect((await runScript(read, { AGENT_OFFICE_PORT: '3998', AGENT_OFFICE_EVENT_URL: 'http://127.0.0.1:4100/event' })).args?.[3]).toBe('http://127.0.0.1:4100/event')
+    expect((await runScript(read, { AGENT_OFFICE_EVENT_URL: 'http://localhost:4100/event' })).args?.[3]).toBe('http://localhost:4100/event')
+    expect((await runScript(read, { AGENT_OFFICE_EVENT_URL: 'http://[::1]:4100/event' })).args?.[3]).toBe('http://[::1]:4100/event')
+  })
+
+  it('ignores non-loopback event URLs and posts to the loopback port instead', async () => {
+    const read = { ...session, hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: { file_path: '/x/y.js' } }
+    for (const url of ['http://203.0.113.5:3334/event', 'https://example.com/event']) {
+      const run = await runScript(read, { AGENT_OFFICE_PORT: '3998', AGENT_OFFICE_EVENT_URL: url })
+      expect(run.args?.[3]).toBe('http://127.0.0.1:3998/event')
+      expect(run.body).toMatchObject({ type: 'agent_working', status: 'reading y.js' })
+    }
   })
 
   it('a deploy: the signals ride on the one JSON body the call sends, stdout stays empty, exit 0', async () => {
