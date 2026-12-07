@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "exec",
+  "tool_use_id": "exec:0#0123456789abcdef0123456789abcdef",
+  "tool_input": {
+    "command": "ls"
+  },
+  "tool_response": {
+    "success": true,
+    "output": "Output from command:\nfile.txt\n\nExit code: 0",
+    "error": null
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

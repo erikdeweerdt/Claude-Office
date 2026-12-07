@@ -60,6 +60,52 @@ describe('office-relay.py', () => {
     expect(office.server.sessions.get('codex:relay-1')?.client).toBe('codex')
   })
 
+  it('injects Devin cwd from its project environment before capture and forwarding', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-devin-'))
+    try {
+      const payload = JSON.parse(fixtureText('devin', 'session-start'))
+      delete payload.cwd
+      payload.session_id = 'relay-devin-injected'
+      const r = await relay(['devin'], JSON.stringify(payload), {
+        ...env,
+        DEVIN_PROJECT_DIR: '/home/user/projects/demo-app',
+        AGENT_OFFICE_CAPTURE_DIR: dir,
+      })
+      expect(r.code).toBe(0)
+      expect(r.stdout).toBe('')
+      const files = readdirSync(dir)
+      expect(files).toHaveLength(1)
+      const captured = JSON.parse(readFileSync(join(dir, files[0]), 'utf8'))
+      expect(captured.cwd).toBe('/home/user/projects/demo-app')
+      const session = office.server.sessions.get('devin:relay-devin-injected')
+      expect(session).toMatchObject({ client: 'devin', project: 'demo-app', cwd: '/home/user/projects/demo-app' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps an existing Devin cwd and falls back to the hook working directory', async () => {
+    const payload = JSON.parse(fixtureText('devin', 'session-start'))
+    payload.session_id = 'relay-devin-existing'
+    const existing = await relay(['devin'], JSON.stringify(payload), {
+      ...env,
+      DEVIN_PROJECT_DIR: '/home/user/projects/another-app',
+    })
+    expect(existing.code).toBe(0)
+    expect(existing.stdout).toBe('')
+    expect(office.server.sessions.get('devin:relay-devin-existing')).toMatchObject({
+      project: 'demo-app',
+      cwd: '/home/user/projects/demo-app',
+    })
+
+    delete payload.cwd
+    payload.session_id = 'relay-devin-fallback'
+    const fallback = await relay(['devin'], JSON.stringify(payload), env)
+    expect(fallback.code).toBe(0)
+    expect(fallback.stdout).toBe('')
+    expect(office.server.sessions.get('devin:relay-devin-fallback')?.cwd).toBe(process.cwd())
+  })
+
   it('passes the event name for a tool whose payload has none (Antigravity)', async () => {
     const payload = JSON.stringify({ ...JSON.parse(fixtureText('antigravity', 'session-start')), conversationId: 'relay-agy' })
     const r = await relay(['antigravity', 'SessionStart'], payload, env)
@@ -139,5 +185,6 @@ describe('office-relay.py', () => {
     // Kimi appends stdout to the model's context; Codex needs nothing
     expect((await relay(['kimi'], fixtureText('kimi', 'pre-tool'), down)).stdout).toBe('')
     expect((await relay(['codex'], fixtureText('codex', 'pre-tool-bash'), down)).stdout).toBe('')
+    expect((await relay(['devin'], fixtureText('devin', 'pre-tool-exec'), down)).stdout).toBe('')
   })
 })

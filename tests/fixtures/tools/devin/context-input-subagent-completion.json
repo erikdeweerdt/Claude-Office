@@ -1,0 +1,8 @@
+{
+  "hook_event_name": "ContextInput",
+  "session_id": "quiet-meadow",
+  "prompt_id": "prompt-1",
+  "source": "other",
+  "text": "<subagent_completion_notification>\n[Background subagent with agent_id=worker-18 completed]\n\nFound it. The note contains one neutral line.\n</subagent_completion_notification>",
+  "cwd": "/home/user/projects/demo-app"
+}

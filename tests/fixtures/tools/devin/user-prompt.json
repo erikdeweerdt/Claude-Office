@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "quiet-meadow",
+  "prompt": "Review the project files and summarize the next step.",
+  "source": "user",
+  "cwd": "/home/user/projects/demo-app"
+}

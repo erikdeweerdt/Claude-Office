@@ -8,21 +8,21 @@ import { install, status, targetFile, TOOL_IDS, uninstall } from '../scripts/ins
 
 const HOOKS_DIR = '/opt/office/hooks'
 let home: string
-const opts = () => ({ home, hooksDir: HOOKS_DIR })
+const opts = (extra: Record<string, unknown> = {}) => ({ home, hooksDir: HOOKS_DIR, ...extra })
 const write = (file: string, text: string) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text) }
 const read = (file: string) => readFileSync(file, 'utf8')
 // The folder whose presence says the tool is installed
-const TOOL_DIRS: Record<string, string> = { codex: '.codex', gemini: '.gemini', antigravity: '.gemini/antigravity-cli', kimi: '.kimi', opencode: '.config/opencode' }
+const TOOL_DIRS: Record<string, string> = { codex: '.codex', gemini: '.gemini', antigravity: '.gemini/antigravity-cli', kimi: '.kimi', opencode: '.config/opencode', devin: '.config/devin' }
 
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'tool-hooks-')); delete process.env.KIMI_SHARE_DIR })
 afterEach(() => rmSync(home, { recursive: true, force: true }))
 
 describe('every tool', () => {
-  it('knows the five tools', () => {
-    expect([...TOOL_IDS].sort()).toEqual(['antigravity', 'codex', 'gemini', 'kimi', 'opencode'])
+  it('knows the six tools', () => {
+    expect([...TOOL_IDS].sort()).toEqual(['antigravity', 'codex', 'devin', 'gemini', 'kimi', 'opencode'])
   })
 
-  for (const tool of ['codex', 'gemini', 'antigravity', 'kimi', 'opencode']) {
+  for (const tool of ['codex', 'gemini', 'antigravity', 'kimi', 'opencode', 'devin']) {
     describe(tool, () => {
       beforeEach(() => mkdirSync(join(home, TOOL_DIRS[tool]), { recursive: true }))
 
@@ -74,6 +74,11 @@ describe('JSON configs keep what is not ours', () => {
       expect(cfg.theme).toBe('dark')
       expect(JSON.stringify(cfg.hooks.BeforeTool)).toContain('"mine"')
     }],
+    ['devin', '{ "model": "example", "permissions": { "mode": "ask" }, "hooks": { "Stop": [{ "matcher": "custom", "hooks": [{ "type": "command", "command": "mine" }] }] } }', cfg => {
+      expect(cfg.model).toBe('example')
+      expect(cfg.permissions.mode).toBe('ask')
+      expect(JSON.stringify(cfg.hooks.Stop)).toContain('"mine"')
+    }],
     ['antigravity', '{ "someone-else": { "Stop": [{ "type": "command", "command": "theirs" }] } }', cfg => {
       expect(cfg['someone-else'].Stop[0].command).toBe('theirs')
     }],
@@ -116,7 +121,7 @@ describe('JSON configs keep what is not ours', () => {
 
   // Why Codex too: nobody on the project has run it live yet (Task 8 was skipped)
   it('every tool is labelled experimental, with the issue link', () => {
-    for (const tool of ['codex', 'gemini', 'antigravity', 'kimi', 'opencode']) {
+    for (const tool of ['codex', 'gemini', 'antigravity', 'kimi', 'opencode', 'devin']) {
       mkdirSync(join(home, TOOL_DIRS[tool]), { recursive: true })
       expect(install(tool, opts()).notes.join('\n'), tool).toContain('experimental — tell us if it works')
     }
@@ -132,6 +137,48 @@ describe('JSON configs keep what is not ours', () => {
     mkdirSync(join(home, '.gemini/antigravity-cli'), { recursive: true })
     install('antigravity', opts())
     expect(read(targetFile('antigravity', home))).toContain('antigravity PreToolUse')
+  })
+
+  it('installs Devin hooks into shared config without changing other settings or hooks', () => {
+    const file = targetFile('devin', home)
+    const original = JSON.stringify({
+      model: 'example',
+      permissions: { mode: 'ask' },
+      hooks: { Stop: [{ matcher: 'custom', hooks: [{ type: 'command', command: 'mine' }] }] },
+    })
+    write(file, original)
+    install('devin', opts())
+    const cfg = JSON.parse(read(file))
+    expect(cfg.model).toBe('example')
+    expect(cfg.permissions).toEqual({ mode: 'ask' })
+    expect(cfg.hooks.Stop[0]).toMatchObject({ matcher: 'custom', hooks: [{ command: 'mine' }] })
+    const events = ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'PreCompact', 'PostCompact', 'ContextInput']
+    for (const event of events) {
+      const groups = cfg.hooks[event]
+      const officeHooks = groups.flatMap((group: any) => group.hooks).filter((hook: any) => hook.command.includes('office-relay.py'))
+      expect(officeHooks).toHaveLength(1)
+      const officeGroup = groups.find((group: any) => group.hooks.includes(officeHooks[0]))
+      expect(officeGroup.matcher).toBe('')
+      expect(officeGroup.hooks).toHaveLength(1)
+      expect(officeHooks[0]).toMatchObject({
+        type: 'command',
+        command: `python3 -I "${HOOKS_DIR}/office-relay.py" devin`,
+        timeout: 2,
+      })
+      expect(officeHooks[0].async).toBeUndefined()
+    }
+    expect(read(`${file}.claude-office.bak`)).toBe(original)
+    const once = read(file)
+    install('devin', opts())
+    expect(read(file)).toBe(once)
+    expect(read(`${file}.claude-office.bak`)).toBe(original)
+    uninstall('devin', { home })
+    expect(read(file)).toBe(original)
+  })
+
+  it('targets Devin config in APPDATA on Windows', () => {
+    const appdata = join(home, 'Roaming')
+    expect(targetFile('devin', home, { APPDATA: appdata }, 'win32')).toBe(join(appdata, 'devin', 'config.json'))
   })
 })
 

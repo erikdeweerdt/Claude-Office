@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "quiet-meadow",
+  "last_assistant_message": "The task is complete.",
+  "stop_hook_active": false,
+  "cwd": "/home/user/projects/demo-app"
+}

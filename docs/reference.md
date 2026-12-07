@@ -212,17 +212,19 @@ Two things to know. Plugin hooks merge with the ones in your settings, so pick o
 
 ## Other AI tools
 
-Codex, Gemini CLI, OpenCode, Antigravity and Kimi can show their sessions in the office. All five are experimental: their payloads come from each tool's docs and from community forks, not yet from a live session ([#115](https://github.com/W17ant/Claude-Office/issues/115)).
+Codex, Gemini CLI, OpenCode, Antigravity, Kimi and Devin can show their sessions in the office. All six are experimental: the first five's payloads come from each tool's docs and from community forks, not yet from a live session, and Devin's come from a live Devin CLI session ([#115](https://github.com/W17ant/Claude-Office/issues/115)).
 
 ```bash
-npm run install-hooks -- --tool codex        # or gemini, opencode, antigravity, kimi
+npm run install-hooks -- --tool codex        # or gemini, opencode, antigravity, kimi, devin
 npm run uninstall-hooks -- --tool codex
 npx @w17ant/agent-office install-hooks --tool codex   # without a checkout
 ```
 
 `--tool` connects that tool only; it does not touch Claude Code's hooks. `npm run doctor` adds one line saying which installed tools are connected.
 
-**How an event travels.** The tool runs `python3 -I hooks/office-relay.py <tool> [<event>]` with its hook payload on stdin. The relay posts the payload unchanged to `POST /hook/<tool>[?event=<event>]` on `127.0.0.1:$AGENT_OFFICE_PORT` (`AGENT_OFFICE_EVENT_URL` is ignored, so nothing leaves the machine), signed with the office token exactly like `/event`. The server translates it (`server/tools/<tool>.js`), so a wrong field name is fixed by an office update, never by reinstalling the hook. The relay always exits 0, gives up after 1.5 s, sends nothing inside the office's own runs (`AGENT_OFFICE_RUN=1`) or without a token, and prints only what the tool needs on stdout: `{}` for Gemini CLI and for Antigravity's `PreToolUse` / `PostToolUse` / `Stop`, nothing for the others. It never answers a permission prompt for you. OpenCode has no command hooks, so it gets a plugin (`hooks/opencode-plugin.js`) that does the same from inside OpenCode, forwarding only the events the translator reads, without waiting for the answer.
+**How an event travels.** The tool runs `python3 -I hooks/office-relay.py <tool> [<event>]` with its hook payload on stdin. The relay posts the payload to `POST /hook/<tool>[?event=<event>]` on `127.0.0.1:$AGENT_OFFICE_PORT` (`AGENT_OFFICE_EVENT_URL` is ignored, so nothing leaves the machine), signed with the office token exactly like `/event`. The server translates it (`server/tools/<tool>.js`), so a wrong field name is fixed by an office update, never by reinstalling the hook. The relay always exits 0, gives up after 1.5 s, sends nothing inside the office's own runs (`AGENT_OFFICE_RUN=1`) or without a token, and prints only what the tool needs on stdout: `{}` for Gemini CLI and for Antigravity's `PreToolUse` / `PostToolUse` / `Stop`, nothing for the others, including Devin. It never answers a permission prompt for you. OpenCode has no command hooks, so it gets a plugin (`hooks/opencode-plugin.js`) that does the same from inside OpenCode, forwarding only the events the translator reads, without waiting for the answer.
+
+**Devin.** Devin's hooks carry no `cwd`, so the relay fills it in from `DEVIN_PROJECT_DIR` (falling back to the hook's working directory). A `run_subagent` call brings an agent into the office; a background one is linked to its subagent id when it starts, and walks out when Devin's `ContextInput` hook relays its completion notice (or a `read_subagent` call reports it done). A subagent's own tool calls show on the session's own character, because Devin's payloads do not say which subagent made them. The office never answers Devin's permission prompts.
 
 **What the installer changes.** Each file is backed up once as `<file>.claude-office.bak`, never written through a symlink, and re-running is safe. The installer keeps the file's permissions (Kimi's holds its API key) and writes the backup readable by you only. Uninstall removes only the office's entries and keeps hooks you added since; a file you have not touched since gets its original bytes back, an edited JSON file is rewritten with two-space indents. Kimi rewrites its own config at times and drops comments, so uninstall also finds the office's `[[hooks]]` tables by their command.
 
@@ -233,6 +235,7 @@ npx @w17ant/agent-office install-hooks --tool codex   # without a checkout
 | Antigravity | `~/.gemini/config/hooks.json` | a top-level `claude-office` entry; the event name goes on the command line, since the payload has none |
 | Kimi | `~/.kimi/config.toml` (or `$KIMI_SHARE_DIR/config.toml`) | the 12 events Kimi accepts as `[[hooks]]` tables between `# >>> claude-office` and `# <<< claude-office`; a file that lists its hooks inline (`hooks = [...]`) is left alone and the installer prints the lines to add by hand |
 | OpenCode | `~/.config/opencode/plugins/claude-office.js` | the plugin; uninstall removes it only if it is still ours |
+| Devin | `~/.config/devin/config.json` (Windows: `%APPDATA%\devin\config.json`) | 10 events under `hooks`; existing settings and hooks are kept |
 
 **`POST /hook/:tool`** takes the office token like `/event` (signature or bearer) and a body up to 1 MB (`/event` keeps 64 KB: a Codex or Gemini payload carries the whole tool output). An unknown tool is `404`; a payload that becomes no office event (an event the office does not show, or a field it cannot read) is `204`; otherwise `{ ok: true, count }`. The route, not the payload, says which tool it is: every event gets `client: <tool>` and a session id `<tool>:<the tool's own id>`, so two tools never share a session, and the session strip shows the tool's name. These sessions are not offered to `@`-prompts from the chat (those reach Claude Code only). Kimi has no permission event, so a Kimi session never shows *needs you*.
 

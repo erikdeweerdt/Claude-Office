@@ -8,6 +8,7 @@
 
 import antigravity from './antigravity.js'
 import codex from './codex.js'
+import devin from './devin.js'
 import gemini from './gemini.js'
 import kimi from './kimi.js'
 import opencode from './opencode.js'
@@ -15,6 +16,7 @@ import opencode from './opencode.js'
 /** Tool id -> translator module. */
 export const TOOLS = Object.freeze({
   [codex.id]: codex,
+  [devin.id]: devin,
   [gemini.id]: gemini,
   [antigravity.id]: antigravity,
   [kimi.id]: kimi,

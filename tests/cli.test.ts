@@ -162,12 +162,13 @@ describe('where the hooks live', () => {
 describe('install-hooks --tool', () => {
   it('parses --tool <id> and --tool=<id> for install-hooks and uninstall-hooks', () => {
     expect(parseArgs(['install-hooks', '--tool', 'codex'])).toMatchObject({ command: 'install-hooks', tool: 'codex' })
+    expect(parseArgs(['install-hooks', '--tool', 'devin'])).toMatchObject({ command: 'install-hooks', tool: 'devin' })
     expect(parseArgs(['uninstall-hooks', '--tool=gemini'])).toMatchObject({ command: 'uninstall-hooks', tool: 'gemini' })
     expect(parseArgs(['install-hooks', '--tool', 'codex']).error).toBeUndefined()
   })
 
-  it('names the five tools when the id is wrong or missing, and refuses --tool elsewhere', () => {
-    expect(parseArgs(['install-hooks', '--tool', 'nope']).error).toMatch(/codex.*gemini.*antigravity.*kimi.*opencode/)
+  it('names the supported tools when the id is wrong or missing, and refuses --tool elsewhere', () => {
+    expect(parseArgs(['install-hooks', '--tool', 'nope']).error).toMatch(/codex.*gemini.*antigravity.*kimi.*opencode.*devin/)
     expect(parseArgs(['install-hooks', '--tool']).error).toMatch(/codex/)
     expect(parseArgs(['doctor', '--tool', 'codex']).error).toBeTruthy()
     expect(parseArgs(['install-hooks', '--tool', 'codex', '--status-line-only']).error).toBeTruthy()

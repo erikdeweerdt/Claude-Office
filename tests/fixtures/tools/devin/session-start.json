@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "quiet-meadow",
+  "source": "startup",
+  "cwd": "/home/user/projects/demo-app"
+}

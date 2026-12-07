@@ -1,0 +1,16 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "read_subagent",
+  "tool_use_id": "read_subagent:0#102030405060708090a0b0c0d0e0f000",
+  "tool_input": {
+    "agent_id": "worker-18",
+    "block": true
+  },
+  "tool_response": {
+    "success": true,
+    "output": "Subagent worker-18 completed. Its full report is delivered in the <subagent_completion_notification> message; you do not need to read it again.",
+    "error": null
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

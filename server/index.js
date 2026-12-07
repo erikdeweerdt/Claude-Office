@@ -2241,7 +2241,7 @@ app.post('/event', requireToken, (req, res) => {
  * POST /hook/:tool — another AI tool's raw hook payload (hooks/office-relay.py,
  * or the OpenCode plugin), signed with the office token like /event.
  *
- * :tool is one of server/tools (codex, gemini, opencode, antigravity, kimi);
+ * :tool is one of server/tools (codex, gemini, opencode, antigravity, kimi, devin);
  * ?event=<hook event name> when the relay knows it (some tools leave it out of
  * the payload). The tool's translator turns the payload into office events,
  * each applied exactly like a POST /event body, with `client` set to :tool.

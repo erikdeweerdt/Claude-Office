@@ -1,0 +1,10 @@
+{
+  "hook_event_name": "PreToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "exec",
+  "tool_use_id": "exec:0#0123456789abcdef0123456789abcdef",
+  "tool_input": {
+    "command": "ls"
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

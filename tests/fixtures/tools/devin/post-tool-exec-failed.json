@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "exec",
+  "tool_use_id": "exec:1#fedcba9876543210fedcba9876543210",
+  "tool_input": {
+    "command": "example-command"
+  },
+  "tool_response": {
+    "success": true,
+    "output": "Output from command:\ncommand failed\n\nExit code: 1",
+    "error": null
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

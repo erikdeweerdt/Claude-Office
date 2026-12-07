@@ -1,0 +1,6 @@
+{
+  "hook_event_name": "SessionEnd",
+  "session_id": "quiet-meadow",
+  "reason": "other",
+  "cwd": "/home/user/projects/demo-app"
+}

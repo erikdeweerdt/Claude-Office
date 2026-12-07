@@ -6,6 +6,7 @@
  */
 export const CLIENT_LABELS: Readonly<Record<string, string>> = Object.freeze({
   codex: 'Codex',
+  devin: 'Devin',
   gemini: 'Gemini CLI',
   opencode: 'OpenCode',
   antigravity: 'Antigravity',

@@ -140,11 +140,14 @@ describe('runDoctor', () => {
     mkdirSync(join(home, '.codex'), { recursive: true })
     writeFileSync(join(home, '.codex', 'hooks.json'), JSON.stringify({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'python3 -I "/x/office-relay.py" codex' }] }] } }))
     mkdirSync(join(home, '.gemini'), { recursive: true })
+    mkdirSync(join(home, '.config', 'devin'), { recursive: true })
+    writeFileSync(join(home, '.config', 'devin', 'config.json'), JSON.stringify({ hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'python3 -I "/x/office-relay.py" devin' }] }] } }))
     const r = (await runDoctor(await base(home))) as Report
     const line = r.results.find(x => x.title.startsWith('other AI tools'))
     expect(line?.level).toBe('PASS')
     expect(line?.title).toContain('Codex connected')
     expect(line?.title).toContain('Gemini CLI not connected')
+    expect(line?.title).toContain('Devin connected')
     expect(line?.title).not.toContain('Kimi')
   })
 

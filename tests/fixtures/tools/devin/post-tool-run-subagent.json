@@ -1,0 +1,17 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "run_subagent",
+  "tool_use_id": "run_subagent:0#00112233445566778899aabbccddeeff",
+  "tool_input": {
+    "title": "Explore project files",
+    "task": "Inspect the project files and report a short summary.",
+    "profile": "plugin:subagent_explore"
+  },
+  "tool_response": {
+    "success": true,
+    "output": "Subagent agent_id=worker-17 completed successfully:\n\nReviewed the project structure.",
+    "error": null
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * install-tool-hooks.mjs - connect another AI tool (Codex, Gemini CLI,
- * Antigravity, Kimi, OpenCode) to the office by editing that tool's own config.
+ * Antigravity, Kimi, OpenCode, Devin) to the office by editing that tool's own config.
  *
  *   node scripts/install-tool-hooks.mjs --tool <id>               connect
  *   node scripts/install-tool-hooks.mjs --uninstall --tool <id>   disconnect
@@ -31,8 +31,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
-export const TOOL_IDS = Object.freeze(['codex', 'gemini', 'antigravity', 'kimi', 'opencode'])
-const LABELS = { codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity', kimi: 'Kimi', opencode: 'OpenCode' }
+export const TOOL_IDS = Object.freeze(['codex', 'gemini', 'antigravity', 'kimi', 'opencode', 'devin'])
+const LABELS = { codex: 'Codex', gemini: 'Gemini CLI', antigravity: 'Antigravity', kimi: 'Kimi', opencode: 'OpenCode', devin: 'Devin' }
 const ISSUE = 'https://github.com/W17ant/Claude-Office/issues/115'
 const RELAY = 'office-relay.py'
 const AGY_NAME = 'claude-office'
@@ -50,6 +50,7 @@ const EVENTS = {
   antigravity: { SessionStart: 'flat', PreInvocation: 'flat', PreToolUse: 'grouped', PostToolUse: 'grouped', Stop: 'flat' },
   // Why only these: Kimi refuses to start on an event outside its fixed list (HookEventType, src/kimi_cli/hooks/config.py)
   kimi: ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'StopFailure', 'PreCompact', 'PostCompact', 'SubagentStart', 'SubagentStop'],
+  devin: ['SessionStart', 'SessionEnd', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PermissionRequest', 'Stop', 'PreCompact', 'PostCompact', 'ContextInput'],
 }
 // Why 2 s (Gemini: 2000 ms): the relay gives up after 1.5 s; the tool's own cap is a backstop
 const TIMEOUT_S = 2
@@ -57,13 +58,14 @@ const TIMEOUT_S = 2
 // ── Where each tool keeps its config ────────────────────────────────────────
 
 /** Does the tool look installed for this home? (its config folder exists) */
-function toolPresent(tool, home) {
+function toolPresent(tool, home, env = process.env, platform = process.platform) {
   switch (tool) {
     case 'codex': return existsSync(join(home, '.codex'))
     case 'gemini': return existsSync(join(home, '.gemini'))
     case 'antigravity': return existsSync(join(home, '.gemini', 'antigravity-cli')) || existsSync(join(home, '.gemini', 'config'))
     case 'kimi': return existsSync(dirname(targetFile('kimi', home)))
     case 'opencode': return existsSync(join(home, '.config', 'opencode'))
+    case 'devin': return existsSync(dirname(targetFile('devin', home, env, platform)))
     default: return false
   }
 }
@@ -72,10 +74,10 @@ function toolPresent(tool, home) {
  * The config file install edits for a tool.
  * @param {string} tool  a TOOL_IDS id
  * @param {string} home  the home directory
- * @param {Record<string, string | undefined>} [env]  for KIMI_SHARE_DIR
+ * @param {Record<string, string | undefined>} [env]  for KIMI_SHARE_DIR or APPDATA
  * @returns {string} absolute path
  */
-export function targetFile(tool, home, env = process.env) {
+export function targetFile(tool, home, env = process.env, platform = process.platform) {
   switch (tool) {
     case 'codex': return join(home, '.codex', 'hooks.json')
     case 'gemini': return join(home, '.gemini', 'settings.json')
@@ -83,6 +85,9 @@ export function targetFile(tool, home, env = process.env) {
     // Why: where Kimi itself reads it (get_share_dir, src/kimi_cli/share.py)
     case 'kimi': return join(env.KIMI_SHARE_DIR || join(home, '.kimi'), 'config.toml')
     case 'opencode': return join(home, '.config', 'opencode', 'plugins', 'claude-office.js')
+    case 'devin': return platform === 'win32'
+      ? join(env.APPDATA || join(home, 'AppData', 'Roaming'), 'devin', 'config.json')
+      : join(home, '.config', 'devin', 'config.json')
     default: throw new Error(`Unknown tool: ${tool}`)
   }
 }
@@ -167,9 +172,12 @@ function addJson(tool, cfg, hooksDir) {
   for (const event of EVENTS[tool]) {
     const handler = tool === 'gemini'
       ? { name: 'claude-office', type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S * 1000 }
-      // Why async: the relay never decides anything, so Codex need not wait for it
-      : { type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S, async: true }
-    out.hooks[event] = [...(Array.isArray(out.hooks[event]) ? out.hooks[event] : []), { hooks: [handler] }]
+      : tool === 'devin'
+        ? { type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S }
+        // Why async: the relay never decides anything, so Codex need not wait for it
+        : { type: 'command', command: relayCommand(hooksDir, tool), timeout: TIMEOUT_S, async: true }
+    const group = tool === 'devin' ? { matcher: '', hooks: [handler] } : { hooks: [handler] }
+    out.hooks[event] = [...(Array.isArray(out.hooks[event]) ? out.hooks[event] : []), group]
   }
   return out
 }
@@ -310,9 +318,9 @@ function checkTool(tool) {
  * @param {{ home?: string, hooksDir: string }} opts  hooksDir holds office-relay.py / opencode-plugin.js
  * @returns {{ changed: string[], notes: string[] }} files written, and what to tell the person
  */
-export function install(tool, { home = homedir(), hooksDir }) {
+export function install(tool, { home = homedir(), hooksDir, env = process.env, platform = process.platform }) {
   checkTool(tool)
-  const file = targetFile(tool, home)
+  const file = targetFile(tool, home, env, platform)
   assertNotSymlink(file)
   const notes = []
   let changed
@@ -332,9 +340,9 @@ export function install(tool, { home = homedir(), hooksDir }) {
  * @param {{ home?: string }} [opts]
  * @returns {{ changed: string[], notes: string[] }}
  */
-export function uninstall(tool, { home = homedir() } = {}) {
+export function uninstall(tool, { home = homedir(), env = process.env, platform = process.platform } = {}) {
   checkTool(tool)
-  const file = targetFile(tool, home)
+  const file = targetFile(tool, home, env, platform)
   assertNotSymlink(file)
   let changed
   if (tool === 'kimi') changed = uninstallKimi(file)
@@ -349,10 +357,10 @@ export function uninstall(tool, { home = homedir() } = {}) {
  * @param {{ home?: string }} [opts]
  * @returns {'connected' | 'not-connected' | 'not-installed'}
  */
-export function status(tool, { home = homedir() } = {}) {
+export function status(tool, { home = homedir(), env = process.env, platform = process.platform } = {}) {
   checkTool(tool)
-  if (!toolPresent(tool, home)) return 'not-installed'
-  const text = readText(targetFile(tool, home))
+  if (!toolPresent(tool, home, env, platform)) return 'not-installed'
+  const text = readText(targetFile(tool, home, env, platform))
   if (text === null) return 'not-connected'
   if (tool === 'kimi') return text.includes(RELAY) ? 'connected' : 'not-connected'
   if (tool === 'opencode') return text.includes(PLUGIN_MARK) ? 'connected' : 'not-connected'

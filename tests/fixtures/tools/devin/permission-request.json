@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "PermissionRequest",
+  "session_id": "quiet-meadow",
+  "tool_name": "write",
+  "tool_use_id": "write:0#11223344556677889900aabbccddeeff",
+  "tool_input": {
+    "file_path": "/home/user/projects/demo-app/result.txt",
+    "content": "example"
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

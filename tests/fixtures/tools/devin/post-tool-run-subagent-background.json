@@ -1,0 +1,18 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "quiet-meadow",
+  "tool_name": "run_subagent",
+  "tool_use_id": "run_subagent:0#ffeeddccbbaa99887766554433221100",
+  "tool_input": {
+    "title": "Explore project files in the background",
+    "task": "Inspect the project files and report a neutral marker.",
+    "profile": "subagent_explore",
+    "is_background": true
+  },
+  "tool_response": {
+    "success": true,
+    "output": "Background subagent started with agent_id=worker-18. You can wait for this agent to finish using the read_subagent tool, otherwise you will automatically be notified with a <subagent_completion_notification> when it completes.",
+    "error": null
+  },
+  "cwd": "/home/user/projects/demo-app"
+}

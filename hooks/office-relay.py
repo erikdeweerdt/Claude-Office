@@ -3,10 +3,10 @@
 # Usage, from a tool's hook config (written by `agent-office install-hooks --tool <id>`):
 #   python3 -I /path/to/office-relay.py <tool> [<event>]
 # with the tool's hook payload on stdin. <tool> is one of codex, gemini,
-# opencode, antigravity, kimi; <event> is the hook event name, passed for
+# opencode, antigravity, kimi, devin; <event> is the hook event name, passed for
 # tools whose payload leaves it out (Antigravity).
 #
-# What it does: reads stdin, and POSTs it unchanged to
+# What it does: reads stdin, adds Devin's missing cwd, then POSTs it to
 #   http://127.0.0.1:<AGENT_OFFICE_PORT|3334>/hook/<tool>[?event=<event>]
 # signed with the office token exactly like hooks/agent-tracker.sh signs
 # /event (X-Office-Timestamp / X-Office-Signature = HMAC-SHA256(token,
@@ -25,7 +25,7 @@
 # (tests/fixtures/tools/). Never set by the installer.
 import json, os, sys, time, hashlib
 
-TOOLS = ('codex', 'gemini', 'opencode', 'antigravity', 'kimi')
+TOOLS = ('codex', 'gemini', 'opencode', 'antigravity', 'kimi', 'devin')
 # Why 1.5 s: a local server answers in milliseconds; this only bounds a hung
 # one, and some tools wait for the hook before running the tool call
 TIMEOUT_S = 1.5
@@ -33,7 +33,8 @@ TIMEOUT_S = 1.5
 # Why '{}' and never a decision: Gemini parses stdout as JSON (anything else
 # becomes a message to the user), and Antigravity's PreToolUse / PostToolUse /
 # Stop expect a JSON reply; "allow" would approve tools on the person's behalf.
-# Kimi appends stdout to the model's context, so it gets nothing; Codex too.
+# Kimi appends stdout to the model's context, so it gets nothing; Codex and
+# Devin also get nothing on stdout because they read it as decisions or context.
 REPLIES = {
     ('gemini', '*'): '{}',
     ('antigravity', 'PreToolUse'): '{}',
@@ -83,6 +84,9 @@ def main(argv):
         return
     if not isinstance(payload, dict):
         return
+    if tool == 'devin' and not payload.get('cwd'):
+        payload['cwd'] = os.environ.get('DEVIN_PROJECT_DIR') or os.getcwd()
+        body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
     name = event or str(payload.get('hook_event_name') or '')
     capture = os.environ.get('AGENT_OFFICE_CAPTURE_DIR')
     if capture and os.path.isdir(capture):
