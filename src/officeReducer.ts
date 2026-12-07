@@ -53,6 +53,7 @@ import { LUNCH_ROOM, SERVER_ROOM } from './roomRules'
 import {
   mainId, isMainAgent, isFreeMain, isHardNeedsYou, needsYouLabel, agentStateFor,
   completionStats, summarise, projectFromCwd, countRunningTasks,
+  shortSessionTitle,
 } from './mainState'
 import {
   createAgent,
@@ -492,6 +493,7 @@ interface SpawnFields {
   unread?: number
   sessionId?: string
   project?: string
+  title?: string
   /** Sit here when it is free (a session's Claude prefers the desk by the boss) */
   preferredSpotId?: string
   statusText?: string
@@ -520,6 +522,7 @@ function spawnAgent(state: OfficeState, raw: SpawnFields, env: OfficeEnv, announ
   const common = {
     sessionId: raw.sessionId,
     project: raw.project,
+    ...(raw.title ? { title: raw.title } : {}),
     unread: raw.unread || undefined,
     ...(raw.model ? { model: raw.model } : {}),
   }
@@ -748,7 +751,8 @@ function claudeMsg(state: OfficeState, claude: Agent, text: string, tag?: 'promp
   const cfg = cfgFor(CLAUDE_ROLE)
   // Why the session's own name: another AI tool's character (codex:…) speaks as that tool
   const name = clientLabel(claude.sessionId) ?? cfg.title
-  const sender = mainCount(state) > 1 && claude.project ? `${name} · ${claude.project}` : name
+  const shortLabel = claude.title ? shortSessionTitle(claude.title) : claude.project
+  const sender = mainCount(state) > 1 && shortLabel ? `${name} · ${shortLabel}` : name
   return { kind: 'msg', sender, role: CLAUDE_ROLE, color: cfg.color, text, agentId: claude.id, ...(tag ? { tag } : {}) }
 }
 
@@ -830,8 +834,28 @@ function restoredStatus(state: MainState, claude: Agent): string | undefined {
 interface SessionFields {
   project?: string
   cwd?: string
+  title?: string
   model?: string
   main?: SessionMain
+}
+
+function mainTask(sessionId: string, title?: string, project?: string): string {
+  const tool = clientLabel(sessionId)
+  const label = title ?? project
+  return `${tool ?? 'Claude Code'}${label ? ` · ${label}` : ''}`
+}
+
+function updateMainTitle(state: OfficeState, sessionId: string, title: string | undefined): OfficeState {
+  if (title === undefined) return state
+  const id = mainId(sessionId)
+  const agent = state.agents.find(a => a.id === id && a.state !== 'completed')
+  if (!agent) return state
+  const task = mainTask(sessionId, title, agent.project)
+  if (agent.title === title && agent.task === task) return state
+  return {
+    ...state,
+    agents: state.agents.map(a => (a.id === id ? { ...a, title, task } : a)),
+  }
 }
 
 /**
@@ -845,7 +869,10 @@ interface SessionFields {
 function ensureClaude(state: OfficeState, sessionId: string, info: SessionFields, env: OfficeEnv): OfficeResult & { created: boolean } {
   const id = mainId(sessionId)
   const existing = state.agents.find(a => a.id === id)
-  if (existing && existing.state !== 'completed') return { state, effects: [], created: false }
+  if (existing && existing.state !== 'completed') {
+    const next = updateMainTitle(state, sessionId, info.title ?? existing.title)
+    return { state: next, effects: [], created: false }
+  }
   if (sessionId in state.endedSessions) return { state, effects: [], created: false }
 
   let cur = state
@@ -864,15 +891,16 @@ function ensureClaude(state: OfficeState, sessionId: string, info: SessionFields
   const tool = clientLabel(sessionId)
   const r = spawnAgent(cur, {
     id, name: tool ?? cfg.title, role: CLAUDE_ROLE,
-    task: `${tool ?? 'Claude Code'}${project ? ` · ${project}` : ''}`,
+    task: mainTask(sessionId, info.title, project),
     statusText: t('ui.office.clockedIn'),
-    sessionId, project, model: info.model,
+    sessionId, project, title: info.title, model: info.model,
     preferredSpotId: CLAUDE_HOME_SPOT,
   }, env, false)
   let next = r.state
   if (info.main) next = applyMain(next, id, fromServerMain(info.main), env)
   const claude = next.agents.find(a => a.id === id)!
-  const effects: OfficeEffect[] = [...r.effects, claudeMsg(next, claude, project ? t('ui.office.clockedInProject', { project }) : t('ui.office.clockedInMsg'))]
+  const label = info.title ?? project
+  const effects: OfficeEffect[] = [...r.effects, claudeMsg(next, claude, label ? t('ui.office.clockedInProject', { project: label }) : t('ui.office.clockedInMsg'))]
   return { state: next, effects, created: true }
 }
 
@@ -949,7 +977,7 @@ function reduceSignal(state: OfficeState, action: SignalEvent, env: OfficeEnv): 
   let cur = state
   let actor = action.agentId ? cur.agents.find(a => a.id === action.agentId && a.state !== 'completed') : undefined
   if (!actor && action.sessionId) {
-    const ensured = ensureClaude(cur, action.sessionId, { project: action.project }, env)
+    const ensured = ensureClaude(cur, action.sessionId, { project: action.project, title: action.title }, env)
     cur = ensured.state
     effects.push(...ensured.effects)
     actor = findMain(cur, action.sessionId)
@@ -1043,10 +1071,13 @@ const TURN_EVENTS = new Set<OfficeAction['type']>([
 ])
 
 function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): OfficeResult {
-  const none: OfficeResult = { state, effects: [] }
-
   // A straggler for a session whose end we already saw: its Claude is on its way out
-  if (TURN_EVENTS.has(action.type) && 'sessionId' in action && action.sessionId && action.sessionId in state.endedSessions) return none
+  if (TURN_EVENTS.has(action.type) && 'sessionId' in action && action.sessionId && action.sessionId in state.endedSessions) return { state, effects: [] }
+
+  if (action.type !== 'session_started' && 'sessionId' in action && action.sessionId && 'title' in action && typeof action.title === 'string') {
+    state = updateMainTitle(state, action.sessionId, action.title)
+  }
+  const none: OfficeResult = { state, effects: [] }
 
   /**
    * Main-thread activity (a tool call with no agentId) lands on that session's
@@ -1110,7 +1141,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
       // No agentId — tool use from a main thread. With a sessionId it is that
       // session's own Claude at work. Without one (old hook, sim mode) any
       // worker will do; failing that, the only Claude in the office.
-      const origin = { project: action.project, cwd: action.cwd }
+      const origin = { project: action.project, cwd: action.cwd, title: action.title }
       if (action.sessionId) return mainThreadWorking(action.sessionId, statusMsg, failed, origin, icon)
       const workers = state.agents.filter(a => a.state === 'working' && a.id !== BOSS_ID && !isMainAgent(a) && a.type !== 'mcp')
       if (workers.length === 0) {
@@ -1217,13 +1248,19 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
             continue
           }
           if (s.id in cur.endedSessions) cur = { ...cur, endedSessions: without(cur.endedSessions, s.id) }
-          const r = ensureClaude(cur, s.id, { project: s.project, cwd: s.cwd, model: s.model, main: s.main }, env)
+          const r = ensureClaude(cur, s.id, { project: s.project, cwd: s.cwd, title: s.title, model: s.model, main: s.main }, env)
           cur = r.state
           effects.push(...r.effects)
           if (!r.created) {
             const id = mainId(s.id)
             if (s.main) cur = applyMain(cur, id, fromServerMain(s.main), env)
-            cur = { ...cur, agents: cur.agents.map(a => (a.id === id ? { ...a, project: s.project ?? a.project, model: s.model ?? a.model } : a)) }
+            cur = { ...cur, agents: cur.agents.map(a => (a.id === id ? {
+              ...a,
+              project: s.project ?? a.project,
+              title: s.title ?? a.title,
+              task: mainTask(s.id, s.title ?? a.title, s.project ?? a.project),
+              model: s.model ?? a.model,
+            } : a)) }
           }
         }
       }
@@ -1381,14 +1418,21 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
       // flips it to hooked and the server sends this again with hooked: true.
       if (action.hooked === false) return none
       const base = sid in state.endedSessions ? { ...state, endedSessions: without(state.endedSessions, sid) } : state
-      const r = ensureClaude(base, sid, { project: action.project, cwd: action.cwd, model: action.model, main: action.main }, env)
+      const r = ensureClaude(base, sid, { project: action.project, cwd: action.cwd, title: action.title, model: action.model, main: action.main }, env)
       if (r.created) return r
       // Already here (a resume, or compaction's SessionStart): refresh what the server knows
       const id = mainId(sid)
       let cur = r.state
       if (action.main) cur = applyMain(cur, id, fromServerMain(action.main), env)
-      const project = action.project ?? projectFromCwd(action.cwd)
-      cur = { ...cur, agents: cur.agents.map(a => (a.id === id ? { ...a, project: project ?? a.project, model: action.model ?? a.model } : a)) }
+      const project = action.project ?? projectFromCwd(action.cwd) ?? cur.agents.find(a => a.id === id)?.project
+      const title = action.title ?? cur.agents.find(a => a.id === id)?.title
+      cur = { ...cur, agents: cur.agents.map(a => (a.id === id ? {
+        ...a,
+        project,
+        title,
+        task: mainTask(sid, title, project),
+        model: action.model ?? a.model,
+      } : a)) }
       return { state: cur, effects: r.effects }
     }
 
@@ -1398,10 +1442,8 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
       return endSession(state, sid, action.reason, env)
     }
 
-    // The session's registry entry changed (server/sessions.js): presence and
-    // status for the pill, which reads it from the session list — nothing for
-    // the office floor. A hooked session's Claude follows the hooks, and an
-    // unhooked session has none.
+    // The session's registry entry changed (server/sessions.js): update the
+    // hooked Claude's display title without changing any other floor state.
     case 'session_registry':
       return none
 
@@ -1421,7 +1463,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_prompt': {
       const sid = action.sessionId
       if (!sid) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title }, env)
       let cur = ensured.state
       const effects = [...ensured.effects]
       const id = mainId(sid)
@@ -1471,7 +1513,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_turn_end': {
       const sid = action.sessionId
       if (!sid) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title }, env)
       let cur = ensured.state
       const effects = [...ensured.effects]
       const id = mainId(sid)
@@ -1494,7 +1536,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_needs_you': {
       const sid = action.sessionId
       if (!sid) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title }, env)
       let cur = ensured.state
       const effects = [...ensured.effects]
       const id = mainId(sid)
@@ -1552,7 +1594,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_main': {
       const sid = action.sessionId
       if (!sid || !action.main) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, main: action.main }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title, main: action.main }, env)
       if (ensured.created) return ensured
       const id = mainId(sid)
       const before = ensured.state.agents.find(a => a.id === id)
@@ -1570,7 +1612,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_error': {
       const sid = action.sessionId
       if (!sid) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title }, env)
       const id = mainId(sid)
       const claude = ensured.state.agents.find(a => a.id === id)
       if (!claude) return none
@@ -1586,7 +1628,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_compact': {
       const sid = action.sessionId
       if (!sid) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title }, env)
       let cur = ensured.state
       const effects = [...ensured.effects]
       const id = mainId(sid)
@@ -1615,10 +1657,14 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
       if (!sid) return none
       const project = projectFromCwd(action.cwd) ?? action.project
       if (!project) return none
-      const ensured = ensureClaude(state, sid, { project, cwd: action.cwd }, env)
+      const ensured = ensureClaude(state, sid, { project, cwd: action.cwd, title: action.title }, env)
       const cur = ensured.state
       return {
-        state: { ...cur, agents: cur.agents.map(a => (a.sessionId === sid && a.state !== 'completed' ? { ...a, project } : a)) },
+        state: { ...cur, agents: cur.agents.map(a => (a.sessionId === sid && a.state !== 'completed' ? {
+          ...a,
+          project,
+          ...(isMainAgent(a) ? { task: mainTask(sid, a.title, project) } : {}),
+        } : a)) },
         effects: ensured.effects,
       }
     }
@@ -1627,7 +1673,7 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
     case 'session_model': {
       const sid = action.sessionId
       if (!sid || !action.model) return none
-      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, model: action.model }, env)
+      const ensured = ensureClaude(state, sid, { project: action.project, cwd: action.cwd, title: action.title, model: action.model }, env)
       const id = mainId(sid)
       const cur = ensured.state
       return { state: { ...cur, agents: cur.agents.map(a => (a.id === id ? { ...a, model: action.model } : a)) }, effects: ensured.effects }

@@ -76,6 +76,22 @@ describe('session_prompt (UserPromptSubmit)', () => {
     expect(main(office, ALPHA.sessionId)).toEqual({ state: 'idle', since: expect.any(Number), waitingOn: 0 })
   })
 
+  it('uses the session title in display logs', async () => {
+    const isolated = await loadOffice()
+    const sessionId = 'title-display-probe'
+    const title = 'Neutral session title'
+    try {
+      const lines = mainLog(() => {
+        isolated.server.processEvent({ type: 'session_started', sessionId, project: 'code', title, source: 'startup' })
+        isolated.server.processEvent({ type: 'session_prompt', sessionId, project: 'code', title, promptId: 'p-title', text: 'neutral prompt' })
+      })
+      expect(lines).toContain(`[main] ${title}: idle -> working (prompt)`)
+      expect(lines).not.toContain('[main] code: idle -> working (prompt)')
+    } finally {
+      removeOffice(isolated)
+    }
+  })
+
   it('moves Claude to working, remembers the prompt, persists a Boss row (role boss, msg_type prompt) and logs the transition', async () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => {})
     let res: any
@@ -593,6 +609,20 @@ describe('session_tool_done (main-thread PostToolUse / PostToolBatch)', () => {
     raise(office, { ...ALPHA, kind: 'permission', promptId: 'p-1', notificationType: 'permission_prompt', message: 'Claude needs your permission' })
     expect(office.server.processEvent({ type: 'session_tool_done', ...ALPHA, toolName: 'Write' })).toBeNull()
     expect(office.server.processEvent({ type: 'session_tool_done', ...ALPHA, batch: true, count: 2 })).toMatchObject({ type: 'session_main', main: expect.objectContaining({ state: 'working' }) })
+  })
+
+  it('includes the session title in a session_main broadcast', async () => {
+    const isolated = await loadOffice()
+    const sessionId = 'title-main-probe'
+    const title = 'Neutral session title'
+    try {
+      isolated.server.processEvent({ type: 'session_started', sessionId, project: 'code', title, source: 'startup' })
+      raise(isolated, { sessionId, project: 'code', title, kind: 'permission', promptId: 'p-title', toolName: 'Write' })
+      expect(isolated.server.processEvent({ type: 'session_tool_done', sessionId, project: 'code', title, toolName: 'Write' }))
+        .toMatchObject({ type: 'session_main', sessionId, project: 'code', title })
+    } finally {
+      removeOffice(isolated)
+    }
   })
 
   it('says nothing when no hand is up, for other kinds, or without a session', () => {

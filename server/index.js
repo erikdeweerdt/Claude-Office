@@ -879,7 +879,7 @@ function restoredMain(main) {
 }
 
 function sessionName(session) {
-  return session.project ?? session.id
+  return session.title ?? session.project ?? session.id
 }
 
 /**
@@ -907,7 +907,7 @@ function needsYouLabel(wait) {
 
 /** A server-side change to main (a hand lowered by a tool result or a timeout) as a broadcast. */
 function mainEvent(session, reason, now = Date.now()) {
-  return { type: 'session_main', sessionId: session.id, project: session.project, reason, main: { ...session.main }, timestamp: now }
+  return { type: 'session_main', sessionId: session.id, project: session.project, ...(session.title ? { title: session.title } : {}), reason, main: { ...session.main }, timestamp: now }
 }
 
 /** Lower a hand nobody answered within NEEDS_YOU_TIMEOUT_MS (`delayMs`: what is left of it, for a restored hand). */
@@ -1759,6 +1759,7 @@ function relaySignals(body, signals) {
       ...signal,
       ...(body.sessionId ? { sessionId: body.sessionId } : {}),
       ...(project ? { project } : {}),
+      ...(session?.title || body.title ? { title: session?.title ?? body.title } : {}),
       ...(agentId ? { agentId } : {}),
       ...(agentName ? { agentName } : {}),
       at,
