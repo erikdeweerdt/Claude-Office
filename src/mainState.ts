@@ -20,6 +20,10 @@ export function mainId(sessionId: string): string {
   return `${MAIN_ID_PREFIX}${sessionId}`
 }
 
+export function shortSessionTitle(title: string): string {
+  return title.length > 40 ? `${title.slice(0, 39)}…` : title
+}
+
 export function isMainAgent(a: Pick<Agent, 'id'>): boolean {
   return a.id.startsWith(MAIN_ID_PREFIX)
 }

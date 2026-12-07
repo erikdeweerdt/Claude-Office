@@ -477,7 +477,7 @@ describe('WebSocket snapshot', () => {
 
   beforeAll(async () => {
     office = await loadOffice()
-    office.server.processEvent({ type: 'session_started', ...ALPHA, source: 'startup' })
+    office.server.processEvent({ type: 'session_started', ...ALPHA, source: 'startup', title: 'Neutral session title' })
     office.server.processEvent({ type: 'agent_spawned', ...ALPHA, agent: gp('agent-a1', 'fix it') })
     office.server.processEvent({ type: 'agent_working', status: 'reading App.tsx', ...BETA })
   })
@@ -500,9 +500,11 @@ describe('WebSocket snapshot', () => {
     expect(snapshot.type).toBe('snapshot')
     expect(snapshot.activeAgents).toEqual([expect.objectContaining({ id: 'agent-a1', sessionId: ALPHA.sessionId, project: 'alpha' })])
     expect(snapshot.sessions).toEqual([
-      expect.objectContaining({ id: ALPHA.sessionId, project: 'alpha', source: 'startup', state: 'active', agentIds: ['agent-a1'], agentCount: 1 }),
+      expect.objectContaining({ id: ALPHA.sessionId, project: 'alpha', title: 'Neutral session title', source: 'startup', state: 'active', agentIds: ['agent-a1'], agentCount: 1 }),
       expect.objectContaining({ id: BETA.sessionId, project: 'beta', source: 'implicit', state: 'active', agentCount: 0, lastStatus: 'reading App.tsx' }),
     ])
+    const inspector = await request(office.server.app).get(`/agents/main-${ALPHA.sessionId}`)
+    expect(inspector.body).toMatchObject({ title: 'Neutral session title', session: { title: 'Neutral session title' } })
   })
 })
 

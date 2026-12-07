@@ -53,6 +53,7 @@ export interface Agent {
   unread?: number           // directed agent-to-agent messages not yet read
   sessionId?: string        // the Claude Code session (terminal) this agent works for
   project?: string          // that session's project (basename of its cwd)
+  title?: string            // that session's title, when it has one
   lastFailed?: boolean      // the last agent_working for this agent was a tool failure
   // The per-session Claude (id `main-<sessionId>`) only: what its main thread is doing
   mainState?: MainState     // undefined = not heard from yet
@@ -92,6 +93,7 @@ export interface SignalEvent {
   interrupted?: boolean
   sessionId?: string
   project?: string
+  title?: string
   /** The office worker that ran it (absent on the main thread) */
   agentId?: string
   agentName?: string

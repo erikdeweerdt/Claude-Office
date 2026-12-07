@@ -716,6 +716,22 @@ describe('one Claude per session', () => {
     expect(msgs(e2)[0].sender).toBe('Claude · api')
   })
 
+  it('uses the session title instead of its project in chat labels and tasks', () => {
+    const title = 'N'.repeat(50)
+    const devin = 'devin:quiet-meadow'
+    const first = reduceOffice(liveOffice(), { type: 'session_started', sessionId: devin, project: 'code', title }, env())
+    expect(claudeOf(first.state, devin)).toMatchObject({ title, project: 'code', task: `Devin · ${title}` })
+    const second = reduceOffice(first.state, { type: 'session_started', ...S2 }, env())
+    const titledReply = reduceOffice(second.state, {
+      type: 'session_turn_end', sessionId: devin, project: 'code', title, text: 'neutral reply', backgroundTasks: [],
+    }, env())
+    expect(msgs(titledReply.effects).find(m => m.text === 'neutral reply')?.sender).toBe(`Devin · ${'N'.repeat(39)}…`)
+
+    const untitledReply = reduceOffice(titledReply.state, { type: 'session_turn_end', ...S2, text: 'another reply', backgroundTasks: [] }, env())
+    expect(claudeOf(untitledReply.state, 's2')?.task).toBe('Claude Code · api')
+    expect(msgs(untitledReply.effects).find(m => m.text === 'another reply')?.sender).toBe('Claude · api')
+  })
+
   it('the first event of any kind from a session creates its Claude; nothing is created for an ended session', () => {
     const { state } = reduceOffice(liveOffice(), { type: 'agent_working', ...S1, status: 'reading a.ts' }, env())
     expect(claudeOf(state, 's1')).toBeDefined()
@@ -917,6 +933,18 @@ describe('sessions without hooks (the registry roster)', () => {
     expect(e.effects).toEqual([{ kind: 'schedule', action: { type: 'session_claude_leave', sessionId: 'r9', endedAt: T0 }, delayMs: SESSION_CLAUDE_GRACE_MS }])
     const { state: later } = reduceOffice(e.state, { type: 'session_claude_leave', sessionId: 'r9', endedAt: T0 }, env({ now: T0 + SESSION_CLAUDE_GRACE_MS }))
     expect(later.agents).toHaveLength(e.state.agents.length)
+  })
+
+  it('session_registry refreshes only the main character title and task', () => {
+    const office = sessionOffice()
+    const before = claudeOf(office, 's1')!
+    const title = 'Neutral session title'
+    const updated = reduceOffice(office, { type: 'session_registry', sessionId: 's1', title, project: 'other' }, env())
+    const after = claudeOf(updated.state, 's1')!
+    expect(after).toMatchObject({ title, task: `Claude Code · ${title}`, project: 'office' })
+    expect({ ...after, title: undefined, task: undefined }).toEqual({ ...before, title: undefined, task: undefined })
+    expect(updated.effects).toEqual([])
+    expect(reduceOffice(updated.state, { type: 'session_registry', sessionId: 's1', title }, env()).state).toBe(updated.state)
   })
 })
 

@@ -14,7 +14,7 @@ import { getSpritePath, useTheme } from '../theme'
 import { useVariant } from '../incident'
 import { incidentPropFor } from '../incidentAssets'
 import { useWalkFrames, walkFrame } from '../walk'
-import { isMainAgent, isHardNeedsYou, needsYouBadge, needsYouShort } from '../mainState'
+import { isMainAgent, isHardNeedsYou, needsYouBadge, needsYouShort, shortSessionTitle } from '../mainState'
 import { useT } from '../i18n'
 
 export { ROLE_TO_CHAR }
@@ -27,7 +27,7 @@ interface CharacterProps {
   zIndex?: number
   /** Show typing indicator (about to post a Slack message) */
   isTyping?: boolean
-  /** Show the agent's project (its Claude Code session) — when several sessions share the office */
+  /** Show the session's title or project when several sessions share the office */
   showProject?: boolean
   /** Click to inspect (the sprite becomes the click target; see .character-wrapper.clickable in office.css) */
   onClick?: (agentId: string) => void
@@ -237,12 +237,13 @@ const Character: React.FC<CharacterProps> = ({ agent, idleDurationMs = 0, zIndex
   else if (mainState === 'working' && agent.state === 'working') effectSrc = '/sprites/effects/typing.png'
   else effectSrc = getEffect(agent.state, idleDurationMs, agent.statusText, agent.id, agent.task, agent.role, agent.lastFailed, agent.effectKind)
 
-  const projectTag = showProject && agent.project ? agent.project : null
+  const fullProjectTag = showProject ? agent.title ?? agent.project : null
+  const projectTag = fullProjectTag ? (agent.title ? shortSessionTitle(agent.title) : fullProjectTag) : null
   // The state label under the sprite replaces the project tag (which it then carries)
   const stateLabel = needsYou
     ? `${needsYouShort(needsYou.kind)}${projectTag ? ` · ${projectTag}` : ''}`
     : mainState === 'error' ? `${tr('ui.character.apiError')}${projectTag ? ` · ${projectTag}` : ''}` : null
-  const tooltip = [agent.name, projectTag, main && agent.statusText ? `— ${agent.statusText}` : null].filter(Boolean).join(' ')
+  const tooltip = [agent.name, fullProjectTag, main && agent.statusText ? `— ${agent.statusText}` : null].filter(Boolean).join(' ')
 
   return (
     <div
