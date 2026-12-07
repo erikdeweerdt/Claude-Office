@@ -1,12 +1,13 @@
 /** hooks/office-relay.py — forwards another AI tool's hook payload to POST /hook/<tool>, signed, loopback only, never in the tool's way. */
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer, type Server } from 'node:http'
 import { createServer as createTcpServer, type Server as TcpServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import Database from 'better-sqlite3'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { listen, loadOffice, removeOffice, type Office } from './helpers'
 
@@ -47,7 +48,13 @@ describe('office-relay.py', () => {
     port = await listen(office.server.httpServer)
     // Why: the server writes its token file in start(), after listen; a test office never calls start()
     writeFileSync(join(office.dir, 'auth-token'), office.server.AUTH_TOKEN)
-    env = { AGENT_OFFICE_HOME: office.dir, AGENT_OFFICE_PORT: String(port) }
+    env = {
+      AGENT_OFFICE_HOME: office.dir,
+      AGENT_OFFICE_PORT: String(port),
+      DEVIN_SESSIONS_DIR: join(office.dir, 'no-devin-store'),
+      XDG_DATA_HOME: join(office.dir, 'no-xdg-store'),
+      HOME: office.dir,
+    }
   })
   afterAll(async () => {
     await new Promise(r => office.server.httpServer.close(r))
@@ -79,6 +86,107 @@ describe('office-relay.py', () => {
       expect(captured.cwd).toBe('/home/user/projects/demo-app')
       const session = office.server.sessions.get('devin:relay-devin-injected')
       expect(session).toMatchObject({ client: 'devin', project: 'demo-app', cwd: '/home/user/projects/demo-app' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reads Devin title from its local sessions database and normalizes whitespace', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-devin-title-'))
+    try {
+      const dbDir = join(dir, 'cli')
+      mkdirSync(dbDir)
+      const db = new Database(join(dbDir, 'sessions.db'))
+      db.exec('CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT)')
+      const storedTitle = Array.from({ length: 100 }, () => 'Neutral').join('\n\t ')
+      const expectedTitle = Array.from({ length: 100 }, () => 'Neutral').join(' ').slice(0, 120)
+      db.prepare('INSERT INTO sessions (id, title) VALUES (?, ?)').run('relay-devin-title', `  ${storedTitle}  `)
+      db.close()
+
+      const payload = JSON.parse(fixtureText('devin', 'session-start'))
+      payload.session_id = 'relay-devin-title'
+      const captureDir = join(dir, 'capture')
+      mkdirSync(captureDir)
+      const r = await relay(['devin'], JSON.stringify(payload), {
+        ...env,
+        DEVIN_SESSIONS_DIR: dir,
+        AGENT_OFFICE_CAPTURE_DIR: captureDir,
+      })
+      expect(r.code).toBe(0)
+      expect(r.stdout).toBe('')
+      const captured = JSON.parse(readFileSync(join(captureDir, readdirSync(captureDir)[0]), 'utf8'))
+      expect(captured.title).toBe(expectedTitle)
+      expect(captured.title).toHaveLength(120)
+      expect(office.server.sessions.get('devin:relay-devin-title')?.title).toBe(expectedTitle)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves a missing Devin title unset so the translator can use the session id', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-devin-no-title-'))
+    try {
+      const payload = JSON.parse(fixtureText('devin', 'session-start'))
+      payload.session_id = 'relay-devin-no-title'
+      const captureDir = join(dir, 'capture')
+      mkdirSync(captureDir)
+      const r = await relay(['devin'], JSON.stringify(payload), {
+        ...env,
+        DEVIN_SESSIONS_DIR: join(dir, 'missing-store'),
+        AGENT_OFFICE_CAPTURE_DIR: captureDir,
+      })
+      expect(r.code).toBe(0)
+      expect(r.stdout).toBe('')
+      const captured = JSON.parse(readFileSync(join(captureDir, readdirSync(captureDir)[0]), 'utf8'))
+      expect(captured).not.toHaveProperty('title')
+      expect(office.server.sessions.get('devin:relay-devin-no-title')?.title).toBe('relay-devin-no-title')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a title already present in Devin payloads', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-devin-existing-title-'))
+    try {
+      const payload = JSON.parse(fixtureText('devin', 'session-start'))
+      payload.session_id = 'relay-devin-existing-title'
+      payload.title = 'Provided neutral title'
+      const captureDir = join(dir, 'capture')
+      mkdirSync(captureDir)
+      const r = await relay(['devin'], JSON.stringify(payload), {
+        ...env,
+        DEVIN_SESSIONS_DIR: join(dir, 'missing-store'),
+        AGENT_OFFICE_CAPTURE_DIR: captureDir,
+      })
+      expect(r.code).toBe(0)
+      const captured = JSON.parse(readFileSync(join(captureDir, readdirSync(captureDir)[0]), 'utf8'))
+      expect(captured.title).toBe('Provided neutral title')
+      expect(office.server.sessions.get('devin:relay-devin-existing-title')?.title).toBe('Provided neutral title')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('still forwards a Devin event when sessions.db is not a database', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-devin-invalid-db-'))
+    try {
+      const dbDir = join(dir, 'cli')
+      mkdirSync(dbDir)
+      writeFileSync(join(dbDir, 'sessions.db'), 'not a database')
+      const payload = JSON.parse(fixtureText('devin', 'session-start'))
+      payload.session_id = 'relay-devin-invalid-db'
+      const captureDir = join(dir, 'capture')
+      mkdirSync(captureDir)
+      const r = await relay(['devin'], JSON.stringify(payload), {
+        ...env,
+        DEVIN_SESSIONS_DIR: dir,
+        AGENT_OFFICE_CAPTURE_DIR: captureDir,
+      })
+      expect(r.code).toBe(0)
+      expect(r.stdout).toBe('')
+      const captured = JSON.parse(readFileSync(join(captureDir, readdirSync(captureDir)[0]), 'utf8'))
+      expect(captured).not.toHaveProperty('title')
+      expect(office.server.sessions.get('devin:relay-devin-invalid-db')).toBeTruthy()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

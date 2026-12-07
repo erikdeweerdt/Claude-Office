@@ -72,6 +72,45 @@ def _safe_event(name):
     return name if name and len(name) <= 60 and all(c.isalnum() or c in '._' for c in name) else ''
 
 
+def _devin_title(session_id):
+    if not session_id:
+        return None
+    from pathlib import Path  # Why here: only Devin's payloads need it, and every hook run pays for imports
+    candidates = []
+    sessions_dir = os.environ.get('DEVIN_SESSIONS_DIR')
+    xdg_data_home = os.environ.get('XDG_DATA_HOME')
+    if sessions_dir:
+        candidates.append(Path(sessions_dir) / 'cli' / 'sessions.db')
+    if xdg_data_home:
+        candidates.append(Path(xdg_data_home) / 'devin' / 'cli' / 'sessions.db')
+    candidates.append(Path.home() / '.local' / 'share' / 'devin' / 'cli' / 'sessions.db')
+    database = None
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                database = candidate
+                break
+        except Exception:
+            continue
+    if database is None:
+        return None
+    connection = None
+    try:
+        import sqlite3
+        connection = sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=0.2)
+        row = connection.execute('select title from sessions where id = ?', (session_id,)).fetchone()
+        title = ' '.join(str(row[0]).split())[:120] if row and row[0] else ''
+        return title or None
+    except Exception:
+        return None
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+
 def main(argv):
     if len(argv) < 2 or argv[1] not in TOOLS:
         return
@@ -84,9 +123,18 @@ def main(argv):
         return
     if not isinstance(payload, dict):
         return
-    if tool == 'devin' and not payload.get('cwd'):
-        payload['cwd'] = os.environ.get('DEVIN_PROJECT_DIR') or os.getcwd()
-        body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
+    if tool == 'devin':
+        changed = False
+        if not payload.get('cwd'):
+            payload['cwd'] = os.environ.get('DEVIN_PROJECT_DIR') or os.getcwd()
+            changed = True
+        if 'title' not in payload:
+            title = _devin_title(payload.get('session_id'))
+            if title:
+                payload['title'] = title
+                changed = True
+        if changed:
+            body = json.dumps(payload, separators=(',', ':')).encode('utf-8')
     name = event or str(payload.get('hook_event_name') or '')
     capture = os.environ.get('AGENT_OFFICE_CAPTURE_DIR')
     if capture and os.path.isdir(capture):

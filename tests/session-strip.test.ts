@@ -19,8 +19,17 @@ describe('SessionStrip tool tag', () => {
     expect(render([{ id: 'gemini:abc', project: 'demo', state: 'active' }])).toMatch(/session-pill-client[^>]*>Gemini CLI</)
   })
 
-  it('tags a Devin session', () => {
-    expect(render([{ id: 'devin:quiet-meadow', project: 'demo', state: 'active' }])).toMatch(/session-pill-client[^>]*>Devin</)
+  it('shows a Devin session title and keeps the project in the tooltip', () => {
+    const html = render([{
+      id: 'devin:quiet-meadow',
+      client: 'devin',
+      project: 'demo',
+      title: 'Neutral session title',
+      state: 'active',
+    }])
+    expect(html).toMatch(/class="session-pill-project">Neutral session title</)
+    expect(html).toMatch(/class="session-pill-client">Devin</)
+    expect(html).toContain('project: demo')
   })
 
   it('leaves a Claude Code session without a tag', () => {
