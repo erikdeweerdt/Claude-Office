@@ -33,3 +33,12 @@ course is to leave the skin out.
 If you hold rights in any of this material and would like it changed or
 removed, open an issue or contact the repository owner and it will be taken
 down.
+
+## Fonts
+
+- JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors.
+- Press Start 2P, Copyright 2012 The Press Start 2P Project Authors.
+
+Both fonts are distributed under the SIL Open Font License 1.1. Their license
+texts are included alongside the font files in
+`public/fonts/jetbrains-mono/OFL.txt` and `public/fonts/press-start-2p/OFL.txt`.

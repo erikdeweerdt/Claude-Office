@@ -404,6 +404,7 @@ Claude-Office/
 - Agent events, permission answers and wiping the chat need the auth token in `~/.agent-office/auth-token` (`0600` permissions); typing in the chat doesn't
 - The office page gets the token from the link the start script opens; without it the office is read-only
 - Hook requests are signed, so the token never appears on a command line
+- HTTP responses use a Content Security Policy, no-referrer policy, MIME sniffing protection and frame denial; LAN listeners allow their own WebSocket endpoint
 
 The full model is in the [reference](docs/reference.md#security).
 
