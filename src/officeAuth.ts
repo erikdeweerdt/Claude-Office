@@ -1,18 +1,21 @@
 /**
- * officeAuth.ts - The Authorization header for the page's own fetches when it is served through an HTTPS proxy name.
+ * officeAuth.ts - The Authorization header for the page's own fetches.
  *
- * On loopback the office's read routes are open to the page (and to any
- * local process) by design, and the page sends no header: nothing changes
- * there. Served through `tailscale serve` (https://<name>, a name in the
- * server's AGENT_OFFICE_ALLOWED_HOSTS) every route but the static files
- * needs a bearer token, because "any local process" would otherwise mean
- * "any device on the tailnet". So a proxied page sends one:
+ * The office server answers nothing but GET /health and the built UI's
+ * files without a token (server/index.js, "Every route needs a token"), on
+ * loopback and through an HTTPS proxy name (`tailscale serve`, a name in the
+ * server's AGENT_OFFICE_ALLOWED_HOSTS) alike. So the page sends one:
  *
  *   the UI token     once the WebSocket snapshot handed it over — for every
  *                    request, the token the page is meant to act with
  *   the office token before that, on reads only (GET /config at start-up):
  *                    a POST never carries the file token, so a `/clear`
- *                    typed in the chat stays refused here as on loopback
+ *                    typed in the chat stays refused
+ *
+ * A page that holds neither (opened from a bare address) sends nothing, and
+ * the server refuses it: the page shows the "open the link" notice instead.
+ * A plain-HTTP page off loopback (the watch-only LAN listener, which has no
+ * API route) never sends either token: it would cross the Wi-Fi in clear.
  *
  * A phone-full page (https on the private Wi-Fi address, the full-mode LAN
  * listener: src/phoneSecret.ts) is a third case: it sends the phone secret
@@ -24,6 +27,7 @@
 import { getOfficeToken } from './officeToken'
 import { getUiToken } from './permissions'
 import { getPhoneSecret, isPhoneFullLocation } from './phoneSecret'
+import { mayCarryOfficeToken } from './viewerKey'
 
 const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
@@ -33,9 +37,9 @@ export function isProxiedPage(loc: { protocol: string; hostname: string }): bool
 }
 
 /**
- * Headers to spread into a fetch to the office server: `{}` on loopback,
- * `{ Authorization: 'Bearer …' }` on a proxied page that holds a token, and
- * on a phone-full page that holds the phone secret.
+ * Headers to spread into a fetch to the office server: `{ Authorization:
+ * 'Bearer …' }` on a loopback or proxied page that holds a token, and on a
+ * phone-full page that holds the phone secret; `{}` otherwise.
  * @param opts.method the request's method; only GET may fall back to the office token
  * @param opts.loc the page location (tests pass a fake)
  * @param opts.uiToken / opts.officeToken the tokens (tests pass them)
@@ -58,7 +62,7 @@ export function officeAuthHeaders(opts: {
     const phone = opts.phoneSecret !== undefined ? opts.phoneSecret : getPhoneSecret()
     return phone ? { Authorization: `Bearer ${phone}` } : {}
   }
-  if (!isProxiedPage(loc)) return {}
+  if (!mayCarryOfficeToken(loc)) return {}
   const ui = opts.uiToken !== undefined ? opts.uiToken : getUiToken()
   const office = opts.officeToken !== undefined ? opts.officeToken : getOfficeToken()
   const token = ui ?? ((opts.method ?? 'GET') === 'GET' ? office : null)
@@ -84,9 +88,10 @@ export function canQueuePrompts(opts: { loc?: PageLoc; uiToken?: string | null }
 }
 
 /**
- * Headers for POST /chat: officeAuthHeaders, plus on the loopback office page
- * the UI token, which is what lets `@<session> <prompt>` queue a prompt (the
- * server ignores the header on a plain line). Never the file token.
+ * Headers for POST /chat: officeAuthHeaders, which on the loopback office
+ * page is the UI token once it has one, and that is what lets `@<session>
+ * <prompt>` queue a prompt (on a plain line it is just the token every route
+ * asks for). Never the file token.
  * @param opts as canQueuePrompts
  * @returns headers for fetch
  */

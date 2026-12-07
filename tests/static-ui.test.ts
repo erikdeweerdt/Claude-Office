@@ -1,8 +1,10 @@
 /**
  * The server serves the built UI (dist/) from its root when it exists, so the
  * packaged desktop app and `npm run build && npm run server` are one port.
- * Also the loopback origin allowlist that lets that page (or Vite's) talk to
- * the server whichever way it was opened.
+ * Its files need no token (the page has to load before it can present the
+ * one it was handed); nothing else does without one. Also the loopback origin
+ * allowlist that lets that page (or Vite's, in dev mode) talk to the server
+ * whichever way it was opened.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -10,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
-import { loadOffice, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, removeOffice, type Office } from './helpers'
 
 const INDEX_HTML = '<!DOCTYPE html><html><body><div id="root"></div></body></html>'
 // 1x1 PNG
@@ -41,14 +43,14 @@ describe('built UI served from the server root', () => {
     expect(office.server.UI_AVAILABLE).toBe(true)
   })
 
-  it('GET / returns the built index.html', async () => {
+  it('GET / returns the built index.html, without a token', async () => {
     const res = await request(office.server.app).get('/')
     expect(res.status).toBe(200)
     expect(res.headers['content-type']).toMatch(/text\/html/)
     expect(res.text).toBe(INDEX_HTML)
   })
 
-  it('serves sprites from the same origin', async () => {
+  it('serves sprites from the same origin, without a token', async () => {
     const res = await request(office.server.app).get('/sprites/effects/typing.png')
     expect(res.status).toBe(200)
     expect(res.headers['content-type']).toBe('image/png')
@@ -61,9 +63,12 @@ describe('built UI served from the server root', () => {
     expect(res.body.status).toBe('ok')
   })
 
-  it('404s for files that are not in dist', async () => {
-    const res = await request(office.server.app).get('/sprites/nope.png')
+  it('404s for files that are not in dist, and without a token answers 401 instead (no file, so the token rule)', async () => {
+    const res = await getAuthed(office.server, '/sprites/nope.png')
     expect(res.status).toBe(404)
+    expect((await request(office.server.app).get('/sprites/nope.png')).status).toBe(401)
+    // A dotfile is never served as a static file, so it is no way around the token either
+    expect((await request(office.server.app).get('/.well-known/agent-card.json')).status).toBe(401)
   })
 })
 
@@ -77,7 +82,7 @@ describe('without a build', () => {
   })
   afterAll(() => removeOffice(office))
 
-  it('GET / is a JSON 404 that says how to build the UI', async () => {
+  it('GET / is a JSON 404 that says how to build the UI, without a token', async () => {
     expect(office.server.UI_AVAILABLE).toBe(false)
     const res = await request(office.server.app).get('/')
     expect(res.status).toBe(404)
@@ -92,12 +97,14 @@ describe('without a build', () => {
 
 describe('loopback origin allowlist', () => {
   let office: Office
-  beforeAll(async () => { office = await loadOffice() })
-  afterAll(() => removeOffice(office))
+  let dev: Office
+  beforeAll(async () => {
+    office = await loadOffice()
+    dev = await loadOffice({ env: { AGENT_OFFICE_DEV: '1' } })
+  })
+  afterAll(() => { removeOffice(office); removeOffice(dev) })
 
   const allowed = [
-    'http://localhost:3333',   // Vite dev server
-    'http://127.0.0.1:3333',   // same, opened by IP (what the scripts use)
     'http://localhost:3334',   // built UI served by this server
     'http://127.0.0.1:3334',   // what the packaged Electron app loads
     'http://[::1]:3334',
@@ -107,6 +114,21 @@ describe('loopback origin allowlist', () => {
       const res = await request(office.server.app).get('/health').set('Origin', origin)
       expect(res.status).toBe(200)
       expect(res.headers['access-control-allow-origin']).toBe(origin)
+    })
+  }
+
+  const viteOrigins = [
+    'http://localhost:3333',   // Vite dev server
+    'http://127.0.0.1:3333',   // same, opened by IP (what the scripts use)
+  ]
+  for (const origin of viteOrigins) {
+    it(`allows ${origin} in dev mode only`, async () => {
+      const res = await request(dev.server.app).get('/health').set('Origin', origin)
+      expect(res.status).toBe(200)
+      expect(res.headers['access-control-allow-origin']).toBe(origin)
+      const plain = await request(office.server.app).get('/health').set('Origin', origin)
+      expect(plain.status).toBe(403)
+      expect(plain.body).toEqual({ error: 'Forbidden origin' })
     })
   }
 

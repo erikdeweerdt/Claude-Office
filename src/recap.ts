@@ -40,7 +40,7 @@ export async function fetchRecap(date?: string): Promise<RecapStats | null> {
   try {
     const query = date ? `?date=${encodeURIComponent(date)}` : ''
     // Why 3 s: the popover shows "loading" meanwhile; longer means the server is not there
-    // Why the auth headers: through a proxy (Tailscale, phone mode) the server wants the token in a header
+    // Why the auth headers: the server wants a token on every route but /health (the phone secret on the phone)
     const res = await fetch(`${officeHttpBase()}/recap${query}`, { signal: AbortSignal.timeout(3000), headers: officeAuthHeaders() })
     if (!res.ok) return null
     const body = await res.json()

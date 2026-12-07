@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { listen, loadOffice, postAuthed, removeOffice, spawnAgent, type Office } from './helpers'
+import { getAuthed, getUi, listen, loadOffice, postAuthed, postUi, removeOffice, spawnAgent, type Office } from './helpers'
 
 const SCRIPTS = fileURLToPath(new URL('../scripts', import.meta.url))
 const WATCHER = join(SCRIPTS, 'chat-ai-watcher.sh')
@@ -160,8 +160,9 @@ function claudeCalls(w: WatcherWorld): string[][] {
   return readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
 }
 
+/** The chat as the office page reads it (the UI token: no session transcript rows). */
 async function chat(w: WatcherWorld) {
-  const res = await request(w.office.server.app).get('/chat')
+  const res = await getUi(w.office.server, '/chat')
   return res.body.messages as Array<Record<string, any>>
 }
 
@@ -172,7 +173,7 @@ function fakePids(w: WatcherWorld, which: 'claude' | 'sleep'): number[] {
 }
 
 const say = (w: WatcherWorld, text: string, sender = 'Antony') =>
-  request(w.office.server.app).post('/chat').send({ sender, text })
+  postUi(w.office.server, '/chat', { sender, text })
 
 const FAKE_REPLY = 'On it, checking the error logs now'
 /** Rows the watcher posted (announcements and directed messages carry an agent role too, but not this text). */
@@ -225,7 +226,7 @@ describe('chat-ai-watcher.sh', () => {
     expect(claudeCalls(w)).toHaveLength(1)
   })
 
-  it("never sees the Boss prompt and Claude reply rows the main-thread events persist: GET /chat hides them without the token, and their roles are boss/assistant anyway", async () => {
+  it("never answers the Boss prompt and Claude reply rows the main-thread events persist: GET /chat returns them to its token, but their msg_type and roles keep them out", async () => {
     w.office.server.processEvent({ type: 'session_prompt', sessionId: 'sess-watch', project: 'watch', promptId: 'p1', text: 'there is a bug in login, fix it' })
     w.office.server.processEvent({ type: 'session_turn_end', sessionId: 'sess-watch', promptId: 'p1', text: 'Fixed the bug in login.', backgroundTasks: [], crons: 0 })
 
@@ -235,10 +236,7 @@ describe('chat-ai-watcher.sh', () => {
       expect.objectContaining({ sender: 'Boss', role: 'boss', msg_type: 'prompt', text: 'there is a bug in login, fix it' }),
       expect.objectContaining({ sender: 'Claude', role: 'assistant', msg_type: 'reply', text: 'Fixed the bug in login.' }),
     ]))
-    // ...and absent from what the watcher polls
-    const msgs = await chat(w)
-    expect(msgs.some(m => m.msg_type === 'prompt' || m.msg_type === 'reply' || m.sender === 'Boss')).toBe(false)
-
+    // ...which the watcher, polling with that token, does not answer (nor quote: see the next reply's context below)
     await sleep(1000)
     expect(claudeCalls(w)).toHaveLength(1)
   })
@@ -255,6 +253,10 @@ describe('chat-ai-watcher.sh', () => {
     await say(w, 'can you review the PR please')
     await waitFor('the Reviewer reply', async () => (await chat(w)).find(m => m.sender === 'Reviewer' && m.role === 'code-reviewer' && m.text === FAKE_REPLY))
     expect(claudeCalls(w)).toHaveLength(2)
+    // The context it sent is the chat, never the session transcript rows it was also handed
+    expect(claudeCalls(w)[1][1]).toContain('Antony: can you review the PR please')
+    expect(claudeCalls(w)[1][1]).not.toContain('there is a bug in login, fix it')
+    expect(claudeCalls(w)[1][1]).not.toContain('Fixed the bug in login.')
 
     await say(w, 'another bug over here')
     await waitFor('a third claude call', () => claudeCalls(w).length === 3)
@@ -581,14 +583,14 @@ describe('chat-post.py', () => {
       const proc = run('python3', [CHAT_POST, ...args], env, false)
       return { code: await proc.exited, out: proc.out }
     }
-    const texts = async () => ((await request(office.server.app).get('/chat')).body.messages as Array<{ text: string }>).map(m => m.text)
+    const texts = async () => ((await getAuthed(office.server, '/chat')).body.messages as Array<{ text: string }>).map(m => m.text)
     return { office, post, texts }
   }
 
   it('/clear wipes the chat history, as the README documents: a slash command goes to POST /chat with the token', async () => {
     const { office: o, post, texts } = await office(true)
     try {
-      await request(o.server.app).post('/chat').send({ sender: 'Antony', text: 'my secret prompt' })
+      await postUi(o.server, '/chat', { sender: 'Antony', text: 'my secret prompt' })
       expect(await texts()).toContain('my secret prompt')
 
       const res = await post('/clear')
@@ -603,13 +605,13 @@ describe('chat-post.py', () => {
   it('a refused command exits 1 with the server\'s reason and deletes nothing; a plain line still posts as Claude', async () => {
     const { office: o, post, texts } = await office(false)
     try {
-      await request(o.server.app).post('/chat').send({ sender: 'Antony', text: 'keep me' })
+      await postUi(o.server, '/chat', { sender: 'Antony', text: 'keep me' })
       const res = await post('/clear')
       expect(res.code).toBe(1)
-      expect(res.out).toContain('Failed: HTTP 401: /clear needs the office auth token')
-      expect(await texts()).toContain('keep me')
-      // The panel's line names the command that works
-      expect((await texts()).at(-1)).toContain('python3 scripts/chat-post.py /clear')
+      // Without the token file nothing gets past the server's door
+      expect(res.out).toContain('Failed: HTTP 401: Unauthorized')
+      expect(res.out).toContain('no office token at')
+      expect(await texts()).toEqual(['keep me'])
     } finally {
       removeOffice(o)
     }

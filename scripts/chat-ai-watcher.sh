@@ -9,6 +9,12 @@
 # carry an agent role, and agent-to-agent messages carry a recipient, so none
 # of them can trigger another `claude -p` call.
 #
+# Every request carries the office token (office_curl below; the server
+# answers nothing but /health without it). With it GET /chat also returns the
+# Boss prompt and Claude reply rows (msg_type prompt / reply) the session
+# hooks store; the watcher drops those itself, so they never reach a reply's
+# context and are never answered.
+#
 # Environment (all optional):
 #   AGENT_OFFICE_HOME            state dir            (default ~/.agent-office)
 #   AGENT_OFFICE_PORT            office server port   (default 3334)
@@ -36,6 +42,7 @@ CLAUDE_TIMEOUT="${CHAT_AI_TIMEOUT:-60}"
 MAX_REPLIES_PER_MIN="${CHAT_AI_MAX_REPLIES_PER_MIN:-5}"
 
 STATE_DIR="${AGENT_OFFICE_HOME:-$HOME/.agent-office}"
+TOKEN_FILE="$STATE_DIR/auth-token"
 PID_FILE="$STATE_DIR/chat-watcher.pid"
 LAST_TS_FILE="$STATE_DIR/chat-ai-last-ts"
 LOCK_FILE="$STATE_DIR/chat-ai.lock"
@@ -99,6 +106,16 @@ cleanup() { trap - EXIT INT TERM; rm -f "$PID_FILE" "$LOCK_FILE" "$ERR_FILE" "$L
 trap cleanup EXIT INT TERM
 
 # --- helpers -----------------------------------------------------------------
+
+# curl with the office token: the file the server writes once it is up, the
+# same one the hook reads, read again on every call (it survives restarts,
+# and a rotation is picked up). The header goes in through a pipe (-H @file),
+# never on curl's command line, which every local user can read in `ps`.
+office_curl() {
+    local token=""
+    [ -r "$TOKEN_FILE" ] && token=$(<"$TOKEN_FILE")
+    curl -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"
+}
 
 # run_with_timeout SECS CMD... — GNU timeout where present, perl's alarm on
 # macOS (no coreutils), plain execution as a last resort.
@@ -203,7 +220,7 @@ print('assistant|Claude')
 # The office's language as "code|English name" from GET /settings; empty
 # when it is English, not chosen, or the server does not say.
 office_language() {
-    curl -sf "$SERVER/settings" 2>/dev/null | python3 -c "
+    office_curl -sf "$SERVER/settings" 2>/dev/null | python3 -c "
 import json, sys
 try:
     d = json.load(sys.stdin)
@@ -245,11 +262,11 @@ Reply in $lang_name."; fi
         persona=$(cat "$STATE_DIR/claude-persona.md")
     fi
 
-    # Fetch last 10 messages for context
-    context=$(curl -sf "$SERVER/chat" 2>/dev/null | python3 -c "
+    # Fetch last 10 messages for context (not the session transcript rows)
+    context=$(office_curl -sf "$SERVER/chat" 2>/dev/null | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
-msgs = data.get('messages', [])[-10:]
+msgs = [m for m in data.get('messages', []) if m.get('msg_type') not in ('prompt', 'reply')][-10:]
 lines = []
 for m in msgs:
     s = m.get('sender','?')
@@ -355,11 +372,11 @@ while true; do
     curl -sf "$SERVER/health" > /dev/null 2>&1 || continue
 
     # Check AI toggle
-    IS_PAUSED=$(curl -sf "$SERVER/chat/cron-state" 2>/dev/null | python3 -c "import sys,json; print('true' if json.load(sys.stdin).get('paused') else 'false')" 2>/dev/null || echo "true")
+    IS_PAUSED=$(office_curl -sf "$SERVER/chat/cron-state" 2>/dev/null | python3 -c "import sys,json; print('true' if json.load(sys.stdin).get('paused') else 'false')" 2>/dev/null || echo "true")
     [ "$IS_PAUSED" = "true" ] && continue
 
     # Fetch messages since last seen
-    RESPONSE=$(curl -sf "$SERVER/chat?since=$LAST_TS" 2>/dev/null || echo '{"messages":[]}')
+    RESPONSE=$(office_curl -sf "$SERVER/chat?since=$LAST_TS" 2>/dev/null || echo '{"messages":[]}')
 
     # Line 1: newest timestamp seen (0 if none). Line 2: the latest message a
     # person typed (empty if none) — newlines flattened so it stays one line.
@@ -374,6 +391,7 @@ def typed_by_a_person(m):
     return (m.get("role", "default") == "default"
             and not m.get("is_system")
             and not m.get("recipient")
+            and m.get("msg_type") not in ("prompt", "reply")
             and isinstance(text, str)
             and text.strip() != ""
             and not text.lstrip().startswith("/"))

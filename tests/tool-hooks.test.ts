@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import request from 'supertest'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, postAuthed, postEvent, removeOffice, type Office } from './helpers'
 
 const FIXTURES = fileURLToPath(new URL('./fixtures/tools/', import.meta.url))
 const fixture = (tool: string, name: string) => JSON.parse(readFileSync(join(FIXTURES, tool, `${name}.json`), 'utf8'))
@@ -21,7 +21,7 @@ describe('POST /hook/:tool', () => {
     const res = await postAuthed(office.server, '/hook/codex', withSession(fixture('codex', 'session-start'), 'start-1'))
     expect(res.status).toBe(200)
     expect(res.body).toMatchObject({ ok: true, count: 1 })
-    const list = await request(office.server.app).get('/sessions')
+    const list = await getAuthed(office.server, '/sessions')
     const s = list.body.sessions.find((x: any) => x.id === 'codex:start-1')
     expect(s).toMatchObject({ client: 'codex', project: 'demo-app', state: 'active' })
   })
@@ -64,7 +64,7 @@ describe('POST /hook/:tool', () => {
 
   it('leaves a Claude Code session without a client', async () => {
     await postEvent(office.server, { type: 'session_started', sessionId: 'claude-1', project: 'p', cwd: '/tmp/p', source: 'startup' })
-    const list = await request(office.server.app).get('/sessions')
+    const list = await getAuthed(office.server, '/sessions')
     const s = list.body.sessions.find((x: any) => x.id === 'claude-1')
     expect(s).toBeTruthy()
     expect('client' in s).toBe(false)

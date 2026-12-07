@@ -10,9 +10,8 @@ import { readFileSync, writeFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
 
 // Two terminals: the fields the tracker puts on every event of each
 const ALPHA = {
@@ -47,7 +46,7 @@ describe('session_started (SessionStart)', () => {
     expect(session.lastActivityAt).toBe(session.startedAt)
     expect(session.agentIds).toBeInstanceOf(Set)
 
-    const list = await request(office.server.app).get('/sessions')
+    const list = await getAuthed(office.server, '/sessions')
     expect(list.status).toBe(200)
     expect(list.body).toEqual({
       sessions: [expect.objectContaining({
@@ -117,7 +116,7 @@ describe('implicit sessions (hooks that start mid-session)', () => {
     expect(session.lastStatusAt).toBeTypeOf('number')
     expect(office.server.activeAgents.size).toBe(1)  // no worker was invented for it
 
-    const list = await request(office.server.app).get('/sessions')
+    const list = await getAuthed(office.server, '/sessions')
     expect(list.body.sessions).toContainEqual(expect.objectContaining({ id: BETA.sessionId, lastStatus: 'reading index.js', agentCount: 0 }))
   })
 
@@ -152,7 +151,7 @@ describe('agents carry their session', () => {
     spawnAgent(office.server, { ...gp('agent-a1', 'Write tests') })  // no session on the spawn itself
     office.server.processEvent({ type: 'agent_spawned', ...ALPHA, agent: gp('agent-a2', 'Review') })
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toEqual([
       expect.objectContaining({ id: 'agent-a1' }),
       expect.objectContaining({ id: 'agent-a2', sessionId: ALPHA.sessionId, project: 'alpha' }),
@@ -245,7 +244,7 @@ describe('two sessions are kept apart', () => {
     expect(office.server.activeAgents.get('agent-a1')).toMatchObject({ state: 'working', status: 'alpha busy' })
     expect(office.server.activeAgents.get('agent-b1').state).toBe('new-hire')
 
-    const list = await request(office.server.app).get('/sessions')
+    const list = await getAuthed(office.server, '/sessions')
     const byId = Object.fromEntries(list.body.sessions.map((s: any) => [s.id, s]))
     expect(byId[ALPHA.sessionId]).toMatchObject({ project: 'alpha', agentCount: 3, workingCount: 1 })
     expect(byId[BETA.sessionId]).toMatchObject({ project: 'beta', agentCount: 3, workingCount: 1 })
@@ -324,7 +323,7 @@ describe('session_ended (SessionEnd)', () => {
     expect(office.server.sessions.has(BETA.sessionId)).toBe(true)
     vi.useRealTimers()
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     const done = chat.body.messages.filter((m: any) => m.text.startsWith('done:'))
     expect(done).toEqual([
       expect.objectContaining({ text: 'done: lgtm' }),
@@ -426,7 +425,7 @@ describe('persistence', () => {
     expect(Array.from(session.agentIds)).toEqual(['agent-a1'])
     expect(second.server.activeAgents.get('agent-a1')).toMatchObject({ sessionId: ALPHA.sessionId, project: 'alpha' })
 
-    const list = await request(second.server.app).get('/sessions')
+    const list = await getAuthed(second.server, '/sessions')
     expect(list.body.sessions).toEqual([expect.objectContaining({ id: ALPHA.sessionId, agentCount: 1, agentIds: ['agent-a1'] })])
   })
 
@@ -482,7 +481,7 @@ describe('WebSocket snapshot', () => {
   it('includes the sessions, and the agents in it say which session they belong to', async () => {
     const port = await listen(office.server.httpServer)
     const snapshot = await new Promise<any>((resolve, reject) => {
-      ws = new WebSocket(`ws://127.0.0.1:${port}/ws`)
+      ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, officeProtocols(office.server))
       // The first message says whether the connection is trusted; the snapshot follows
       ws.on('message', raw => { const m = JSON.parse(raw.toString()); if (m.type === 'snapshot') resolve(m) })
       ws.once('error', reject)

@@ -5,8 +5,9 @@
  * likes, so the Origin check cannot keep the conversation or the UI token
  * from another local user. A connection that presents the file token (as a
  * subprotocol, the way src/officeToken.ts does) is trusted; every other one
- * still gets the office, read-only: no UI token, no prompt / reply text, no
- * permission command line, no signal output. Then the token file: reused
+ * is closed with 1008 before it is sent anything. The redaction the LAN tier
+ * starts from (redactForReadOnly: no UI token, no prompt / reply text, no
+ * permission command line, no signal output) is checked here too. Then the token file: reused
  * across restarts when it is still safe to trust, replaced otherwise; and
  * the startup link that carries it.
  */
@@ -18,8 +19,8 @@ import { join } from 'node:path'
 import request from 'supertest'
 import WebSocket from 'ws'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
-import { WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX, officeWsProtocols } from '../src/officeToken'
+import { getAuthed, getSigned, listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
+import { WS_PROTOCOL, WS_TOKEN_PROTOCOL_PREFIX, WS_TOKEN_REQUIRED as PAGE_WS_TOKEN_REQUIRED, officeWsProtocols } from '../src/officeToken'
 
 type Message = Record<string, any>
 
@@ -66,16 +67,35 @@ const PERMISSION = {
 // The handshake
 // ---------------------------------------------------------------------------
 
-describe('the WebSocket handshake: trusted with the file token, read-only without', () => {
+/** Open a socket that the server is expected to close: the close code, its reason, and every message that came first. */
+function refusal(url: string, protocols: string[] = [], headers: Record<string, string> = {}): Promise<{ code: number; reason: string; messages: Message[]; protocol: string }> {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, protocols, { headers })
+    const messages: Message[] = []
+    ws.on('message', raw => messages.push(JSON.parse(raw.toString())))
+    ws.once('close', (code, reason) => resolve({ code, reason: reason.toString(), messages, protocol: ws.protocol }))
+    ws.once('error', reject)
+  })
+}
+
+describe('the WebSocket handshake: trusted with the file token, refused without', () => {
   let office: Office
   let url: string
   let permissionId: string
+  let origin: string
   const sockets: WebSocket[] = []
 
   const open = async (protocols: string[] = [], headers: Record<string, string> = {}) => {
     const client = await connect(url, protocols, headers)
     sockets.push(client.ws)
     return client
+  }
+
+  /** The server closes the socket with 1008 "Office token required" before it sends anything. */
+  async function expectRefused(protocols: string[] = [], headers: Record<string, string> = {}) {
+    const closed = await refusal(url, protocols, headers)
+    expect(closed).toMatchObject({ code: 1008, reason: office.server.WS_TOKEN_REQUIRED, messages: [] })
+    return closed
   }
 
   beforeAll(async () => {
@@ -88,6 +108,8 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
     permissionId = (await postEvent(server, PERMISSION)).body.permissionId
     await postEvent(server, { type: 'signal', ...ALPHA, signals: [{ kind: 'test_failed', target: 'api', detail: '3 failing', error: 'FAIL secret-name.test.ts', command: 'npm test', exitCode: 1 }] })
     url = `ws://127.0.0.1:${await listen(server.httpServer)}/ws`
+    // The page's origin when the server serves it (no dev mode in the tests, so not Vite's)
+    origin = `http://127.0.0.1:${server.PORT}`
   })
 
   afterAll(async () => {
@@ -97,8 +119,8 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
     removeOffice(office)
   })
 
-  /** What every read-only snapshot must not carry. */
-  function expectReadOnlySnapshot(snapshot: Message) {
+  /** What the redacted view (redactForReadOnly's rules, which the LAN tier starts from) must not carry. */
+  function expectRedactedSnapshot(snapshot: Message) {
     expect(snapshot.type).toBe('snapshot')
     expect(snapshot).not.toHaveProperty('uiToken')
     // The office itself is all there: sessions, states, counts
@@ -119,37 +141,25 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
     }
   }
 
-  it('no token: `auth` says read-only, and the snapshot has no UI token and no conversation', async () => {
-    const client = await open()
-    expect(await client.next()).toEqual({ type: 'auth', trusted: false })
-    expectReadOnlySnapshot(await client.next())
-    // No subprotocol was offered, so none was agreed
-    expect(client.ws.protocol).toBe('')
+  it('no token: closed with 1008 before anything is sent; no subprotocol agreed', async () => {
+    const closed = await expectRefused()
+    expect(closed.protocol).toBe('')
   })
 
   it('a wrong token, or one offered under another name, counts as none', async () => {
-    const wrong = await open([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${'0'.repeat(64)}`])
-    expect(await wrong.next()).toEqual({ type: 'auth', trusted: false })
-    expectReadOnlySnapshot(await wrong.next())
-    const prefix = await open([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${office.server.AUTH_TOKEN.slice(0, 63)}`])
-    expect(await prefix.next()).toEqual({ type: 'auth', trusted: false })
+    await expectRefused([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${'0'.repeat(64)}`])
+    await expectRefused([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${office.server.AUTH_TOKEN.slice(0, 63)}`])
     // The UI token is not the file token
-    const ui = await open([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${office.server.UI_TOKEN}`])
-    expect(await ui.next()).toEqual({ type: 'auth', trusted: false })
-    const bare = await open([WS_PROTOCOL, office.server.AUTH_TOKEN])
-    expect(await bare.next()).toEqual({ type: 'auth', trusted: false })
+    await expectRefused([WS_PROTOCOL, `${WS_TOKEN_PROTOCOL_PREFIX}${office.server.UI_TOKEN}`])
+    await expectRefused([WS_PROTOCOL, office.server.AUTH_TOKEN])
   })
 
   it('an allowed Origin forged by a local process does not make it trusted', async () => {
-    for (const origin of ['http://localhost:3333', `http://127.0.0.1:${office.server.PORT}`]) {
-      const client = await open([], { Origin: origin })
-      expect(await client.next()).toEqual({ type: 'auth', trusted: false })
-      expectReadOnlySnapshot(await client.next())
-    }
+    await expectRefused([], { Origin: origin })
   })
 
   it('the file token as a subprotocol: trusted, the full snapshot with the UI token and the text; the token is not echoed', async () => {
-    const client = await open(officeProtocols(office.server), { Origin: 'http://localhost:3333' })
+    const client = await open(officeProtocols(office.server), { Origin: origin })
     expect(client.ws.protocol).toBe('agent-office')
     expect(await client.next()).toEqual({ type: 'auth', trusted: true })
     const snapshot = await client.next()
@@ -160,24 +170,30 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
     expect(snapshot.signals[0]).not.toHaveProperty('command')  // the page never needed it
   })
 
-  it('the page\'s own subprotocol list (src/officeToken.ts) is what the server trusts', async () => {
+  it('the page\'s own subprotocol list (src/officeToken.ts) is what the server trusts, and its tokenless list is refused', async () => {
     expect(officeWsProtocols(office.server.AUTH_TOKEN)).toEqual(officeProtocols(office.server))
     const client = await open(officeWsProtocols(office.server.AUTH_TOKEN))
     expect(await client.next()).toEqual({ type: 'auth', trusted: true })
-    const tokenless = await open(officeWsProtocols(null))
-    expect(tokenless.ws.protocol).toBe('agent-office')
-    expect(await tokenless.next()).toEqual({ type: 'auth', trusted: false })
+    await expectRefused(officeWsProtocols(null))
   })
 
-  it('one broadcast, two variants: the trusted client gets the text, the read-only one the same event without it', async () => {
+  it('the close reason is the one the page recognises (src/officeToken.ts WS_TOKEN_REQUIRED)', () => {
+    expect(office.server.WS_TOKEN_REQUIRED).toBe(PAGE_WS_TOKEN_REQUIRED)
+  })
+
+  it('the untrusted snapshot (what the LAN tier starts from) has no UI token and no conversation', () => {
+    expectRedactedSnapshot(office.server.buildSnapshot(false))
+  })
+
+  it('one broadcast: the trusted client gets the text, and redactForReadOnly (the LAN tier\'s first step) takes it out', async () => {
+    const { redactForReadOnly } = office.server
     const trusted = await open(officeProtocols(office.server))
-    const readOnly = await open()
-    for (const c of [trusted, readOnly]) await c.next(m => m.type === 'snapshot')
+    await trusted.next(m => m.type === 'snapshot')
 
     // The boss's prompt and Claude's reply
     office.server.broadcast(office.server.processEvent({ type: 'session_prompt', ...ALPHA, promptId: 'p-2', text: 'rotate the database password' }))
     const fullPrompt = await trusted.next(m => m.type === 'session_prompt')
-    const roPrompt = await readOnly.next(m => m.type === 'session_prompt')
+    const roPrompt = redactForReadOnly(fullPrompt)
     expect(fullPrompt).toMatchObject({ text: 'rotate the database password', messageId: expect.any(Number), main: { state: 'working', lastPrompt: 'rotate the database password' } })
     expect(roPrompt).toMatchObject({ type: 'session_prompt', sessionId: ALPHA.sessionId, project: 'alpha', promptId: 'p-2', isWakeup: false, main: { state: 'working' } })
     for (const field of ['text', 'messageId']) expect(roPrompt).not.toHaveProperty(field)
@@ -185,72 +201,67 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
     expect(roPrompt.main).not.toHaveProperty('lastReply')
 
     office.server.broadcast(office.server.processEvent({ type: 'session_turn_end', ...ALPHA, promptId: 'p-2', text: 'Done: the new password is in the vault.' }))
-    expect(await trusted.next(m => m.type === 'session_turn_end')).toMatchObject({ text: 'Done: the new password is in the vault.' })
-    const roReply = await readOnly.next(m => m.type === 'session_turn_end')
+    const fullReply = await trusted.next(m => m.type === 'session_turn_end')
+    expect(fullReply).toMatchObject({ text: 'Done: the new password is in the vault.' })
+    const roReply = redactForReadOnly(fullReply)
     expect(roReply).toMatchObject({ type: 'session_turn_end', main: { state: 'idle' }, backgroundTasks: [] })
     expect(roReply).not.toHaveProperty('text')
     expect(JSON.stringify(roReply)).not.toContain('vault')
 
     // Every other event with `main` (here a session_started) loses the text too
     office.server.broadcast(office.server.processEvent({ type: 'session_started', ...ALPHA, source: 'resume' }))
-    expect((await trusted.next(m => m.type === 'session_started')).main.lastReply).toBe('Done: the new password is in the vault.')
-    const roStarted = await readOnly.next(m => m.type === 'session_started')
+    const fullStarted = await trusted.next(m => m.type === 'session_started')
+    expect(fullStarted.main.lastReply).toBe('Done: the new password is in the vault.')
+    const roStarted = redactForReadOnly(fullStarted)
     expect(roStarted.main).toMatchObject({ state: 'idle' })
     expect(JSON.stringify(roStarted)).not.toContain('vault')
   })
 
-  it('a permission_request reaches a read-only client without the command line or the suggestions; its answer is a 401', async () => {
+  it('a permission_request reaches the trusted client in full; redacted it has no command line or suggestions, and an answer without a token is a 401', async () => {
     const trusted = await open(officeProtocols(office.server))
-    const readOnly = await open()
-    expect(await readOnly.next(m => m.type === 'snapshot')).not.toHaveProperty('uiToken')
     await trusted.next(m => m.type === 'snapshot')
 
     const id = (await postEvent(office.server, { ...PERMISSION, sessionId: 'cccccccc-3333-4333-8333-333333333333', project: 'gamma', promptId: 'p-g', detail: 'curl -H "Authorization: Bearer sk-live-123" https://api.example.com' })).body.permissionId
-    expect((await trusted.next(m => m.type === 'permission_request')).permission).toMatchObject({ id, detail: expect.stringContaining('sk-live-123'), suggestions: SUGGESTIONS })
-    const request_ = await readOnly.next(m => m.type === 'permission_request')
+    const full = await trusted.next(m => m.type === 'permission_request')
+    expect(full.permission).toMatchObject({ id, detail: expect.stringContaining('sk-live-123'), suggestions: SUGGESTIONS })
+    const request_ = office.server.redactForReadOnly(full)
     expect(request_.permission).toMatchObject({ id, toolName: 'Bash', project: 'gamma', status: 'pending', deadline: expect.any(Number) })
     expect(request_.permission).not.toHaveProperty('detail')
     expect(request_.permission).not.toHaveProperty('suggestions')
     expect(JSON.stringify(request_)).not.toContain('sk-live-123')
 
-    // Nothing the read-only client was sent answers it
     const res = await request(office.server.app).post(`/permission/${id}`).send({ decision: 'allow' })
     expect(res.status).toBe(401)
     expect(office.server.permissions.get(id)).toMatchObject({ status: 'pending' })
-    // The resolution itself is no secret: both hear it
     await request(office.server.app).post(`/permission/${id}`).set('Authorization', `Bearer ${office.server.UI_TOKEN}`).send({ decision: 'deny' })
-    for (const c of [trusted, readOnly]) {
-      expect(await c.next(m => m.type === 'permission_resolved' && m.permissionId === id)).toMatchObject({ status: 'denied', decidedBy: 'office' })
-    }
+    expect(await trusted.next(m => m.type === 'permission_resolved' && m.permissionId === id)).toMatchObject({ status: 'denied', decidedBy: 'office' })
   })
 
-  it('a signal reaches a read-only client without error and detail (the command never travels)', async () => {
+  it('a signal reaches the trusted client with error and detail; redacted, without them (the command never travels)', async () => {
     const trusted = await open(officeProtocols(office.server))
-    const readOnly = await open()
-    for (const c of [trusted, readOnly]) await c.next(m => m.type === 'snapshot')
+    await trusted.next(m => m.type === 'snapshot')
     await postEvent(office.server, { type: 'signal', ...ALPHA, signals: [{ kind: 'deploy_fail', target: 'web', branch: 'main', error: 'Error: invalid token tk_9', detail: 'exit 1 after 3 retries', command: 'DEPLOY_KEY=tk_9 vercel deploy --prod', exitCode: 1 }] })
     const full = await trusted.next(m => m.type === 'signal' && m.kind === 'deploy_fail')
     expect(full).toMatchObject({ target: 'web', branch: 'main', error: 'Error: invalid token tk_9', detail: 'exit 1 after 3 retries', exitCode: 1 })
     expect(full).not.toHaveProperty('command')
-    const ro = await readOnly.next(m => m.type === 'signal' && m.kind === 'deploy_fail')
+    const ro = office.server.redactForReadOnly(full)
     expect(ro).toMatchObject({ type: 'signal', kind: 'deploy_fail', target: 'web', branch: 'main', exitCode: 1, sessionId: ALPHA.sessionId, project: 'alpha', at: expect.any(Number) })
     for (const field of ['command', 'error', 'detail']) expect(ro).not.toHaveProperty(field)
   })
 
-  it('a prompt / reply chat row is withheld from read-only clients; ordinary chat lines and agent events reach both', async () => {
+  it('a prompt / reply chat row reaches the trusted client; redactForReadOnly withholds it and keeps ordinary chat lines', async () => {
     const trusted = await open(officeProtocols(office.server))
-    const readOnly = await open()
-    for (const c of [trusted, readOnly]) await c.next(m => m.type === 'snapshot')
-    office.server.broadcast({ type: 'chat_message', id: 900, sender: 'Boss', role: 'boss', text: 'the boss typed this in a terminal', msg_type: 'prompt' })
-    office.server.broadcast({ type: 'chat_message', id: 901, sender: 'Claude', role: 'assistant', text: 'and Claude said this', msg_type: 'reply' })
-    office.server.broadcast({ type: 'chat_message', id: 902, sender: 'Pam', role: 'default', text: 'lunch?', msg_type: null })
-    office.server.broadcast(office.server.processEvent({ type: 'agent_spawned', ...ALPHA, agent: { id: 'agent-ro', name: 'Tester', role: 'test-engineer', task: 'run the suite' } }))
+    await trusted.next(m => m.type === 'snapshot')
+    const prompt = { type: 'chat_message', id: 900, sender: 'Boss', role: 'boss', text: 'the boss typed this in a terminal', msg_type: 'prompt' }
+    const reply = { type: 'chat_message', id: 901, sender: 'Claude', role: 'assistant', text: 'and Claude said this', msg_type: 'reply' }
+    const line = { type: 'chat_message', id: 902, sender: 'Pam', role: 'default', text: 'lunch?', msg_type: null }
+    for (const m of [prompt, reply, line]) office.server.broadcast(m)
     expect((await trusted.next(m => m.id === 900)).text).toBe('the boss typed this in a terminal')
     expect((await trusted.next(m => m.id === 901)).text).toBe('and Claude said this')
-    expect((await readOnly.next(m => m.id === 902)).text).toBe('lunch?')
-    expect((await readOnly.next(m => m.type === 'agent_spawned')).agent).toMatchObject({ id: 'agent-ro', task: 'run the suite' })
-    await sleep(50)
-    expect(readOnly.messages.some(m => m.id === 900 || m.id === 901)).toBe(false)
+    expect((await trusted.next(m => m.id === 902)).text).toBe('lunch?')
+    expect(office.server.redactForReadOnly(prompt)).toBeNull()
+    expect(office.server.redactForReadOnly(reply)).toBeNull()
+    expect(office.server.redactForReadOnly(line)).toBe(line)
   })
 
   it('redactForReadOnly hands back the payload itself when there is nothing to strip, so broadcast reuses the one serialisation', async () => {
@@ -263,23 +274,23 @@ describe('the WebSocket handshake: trusted with the file token, read-only withou
   })
 })
 
-describe('GET /permissions: the command line only with a token', () => {
+describe('GET /permissions: a token to list them, the command line only with a bearer', () => {
   let office: Office
   beforeAll(async () => { office = await loadOffice() })
   afterAll(() => removeOffice(office))
 
-  it('lists the pending dialogs without detail and suggestions, and in full with the file token or the UI token', async () => {
+  it('401 without a token or with a wrong one; in full with the file token or the UI token; without detail and suggestions to a signed request', async () => {
     await postEvent(office.server, PERMISSION)
-    const open = (await request(office.server.app).get('/permissions')).body.permissions
-    expect(open).toEqual([expect.objectContaining({ toolName: 'Bash', summary: 'git push', project: 'alpha' })])
-    expect(open[0]).not.toHaveProperty('detail')
-    expect(open[0]).not.toHaveProperty('suggestions')
+    expect((await request(office.server.app).get('/permissions')).status).toBe(401)
+    expect((await request(office.server.app).get('/permissions').set('Authorization', `Bearer ${'f'.repeat(64)}`)).status).toBe(401)
     for (const token of [office.server.AUTH_TOKEN, office.server.UI_TOKEN]) {
-      const full = (await request(office.server.app).get('/permissions').set('Authorization', `Bearer ${token}`)).body.permissions
+      const full = (await getAuthed(office.server, '/permissions', token)).body.permissions
       expect(full[0]).toMatchObject({ detail: 'git push origin main --force-with-lease', suggestions: SUGGESTIONS })
     }
-    const wrong = (await request(office.server.app).get('/permissions').set('Authorization', `Bearer ${'f'.repeat(64)}`)).body.permissions
-    expect(wrong[0]).not.toHaveProperty('detail')
+    const signed = (await getSigned(office.server, '/permissions')).body.permissions
+    expect(signed).toEqual([expect.objectContaining({ toolName: 'Bash', summary: 'git push', project: 'alpha' })])
+    expect(signed[0]).not.toHaveProperty('detail')
+    expect(signed[0]).not.toHaveProperty('suggestions')
   })
 })
 

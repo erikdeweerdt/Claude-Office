@@ -4,11 +4,10 @@
  * commands, project and tool names stay as they are.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import request from 'supertest'
 import { copyFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadOffice, removeOffice, type Office } from './helpers'
+import { getAuthed, loadOffice, postUi, removeOffice, type Office } from './helpers'
 
 const de = {
   meta: { name: 'Deutsch', englishName: 'German' },
@@ -40,17 +39,17 @@ describe('server messages in the office language', () => {
   })
 
   it('/help answers in German and keeps the command names', async () => {
-    const res = await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/help' })
+    const res = await postUi(office.server, '/chat', { sender: 'Boss', text: '/help' })
     expect(res.status).toBeLessThan(300)
-    const rows = (await request(office.server.app).get('/chat')).body.messages
+    const rows = (await getAuthed(office.server, '/chat')).body.messages
     const reply = rows[rows.length - 1].text
     expect(reply).toMatch(/^Befehle: /)
     expect(reply).toContain('/status')
   })
 
   it('/agents on a quiet office answers in German', async () => {
-    await request(office.server.app).post('/chat').send({ sender: 'Boss', text: '/agents' })
-    const rows = (await request(office.server.app).get('/chat')).body.messages
+    await postUi(office.server, '/chat', { sender: 'Boss', text: '/agents' })
+    const rows = (await getAuthed(office.server, '/chat')).body.messages
     expect(rows[rows.length - 1].text).toBe('🏢 Ruhig hier')
   })
 

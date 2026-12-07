@@ -10,6 +10,7 @@
  * call `httpServer.listen(0)` themselves when they need a live socket.
  */
 
+import { createHmac } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -79,6 +80,42 @@ export function postAuthed(server: OfficeServer, path: string, body: unknown, to
     .send(body as object)
 }
 
+/**
+ * GET a route with a bearer token: the office token by default (what the
+ * office scripts send), or pass `server.UI_TOKEN` for what the office page
+ * sends. Every route but GET /health and the static UI needs one of the two
+ * (server/index.js, "Every route needs a token").
+ */
+export function getAuthed(server: OfficeServer, path: string, token: string = server.AUTH_TOKEN) {
+  return request(server.app)
+    .get(path)
+    .set('Authorization', `Bearer ${token}`)
+}
+
+/** GET a route as the office page does: with the UI token from its snapshot. */
+export function getUi(server: OfficeServer, path: string) {
+  return getAuthed(server, path, server.UI_TOKEN)
+}
+
+/** POST a JSON body as the office page does: with the UI token (POST /chat, /chat/typing, /settings, ...). */
+export function postUi(server: OfficeServer, path: string, body: unknown) {
+  return postAuthed(server, path, body, server.UI_TOKEN)
+}
+
+/**
+ * GET a route with a request signature instead of a bearer token, the way
+ * the hook proves it holds the office token (server/index.js signatureValid):
+ * past the token check, but no bearer for the routes that show more to one.
+ */
+export function getSigned(server: OfficeServer, path: string, token: string = server.AUTH_TOKEN) {
+  const ts = String(Date.now())
+  const sig = createHmac('sha256', token).update(`GET\n${path}\n${ts}\n`).digest('hex')
+  return request(server.app)
+    .get(path)
+    .set('X-Office-Timestamp', ts)
+    .set('X-Office-Signature', sig)
+}
+
 /** POST /event with the server's own bearer token (or a bad one). */
 export function postEvent(server: OfficeServer, body: unknown, token: string = server.AUTH_TOKEN) {
   return postAuthed(server, '/event', body, token)
@@ -88,7 +125,7 @@ export function postEvent(server: OfficeServer, body: unknown, token: string = s
  * The WebSocket subprotocols the office page offers when it has the office
  * token (src/officeToken.ts): `new WebSocket(url, officeProtocols(server))`
  * is a trusted connection — prompt / reply text and the UI token included.
- * A client that offers none is read-only (server/index.js, "The WebSocket").
+ * A client that offers none is closed with 1008 (server/index.js, "The WebSocket").
  */
 export function officeProtocols(server: OfficeServer, token: string = server.AUTH_TOKEN): string[] {
   return [server.WS_PROTOCOL, `${server.WS_TOKEN_PROTOCOL_PREFIX}${token}`]

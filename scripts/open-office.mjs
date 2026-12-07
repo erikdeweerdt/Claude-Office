@@ -26,7 +26,8 @@
  *
  *   --dev    the Vite dev server's page (http://localhost:<UI port>/), the
  *            one start-office.sh runs; also used when the server says its
- *            UI is not built
+ *            UI is not built. The server lets that page in only in dev mode
+ *            (node server/index.js --dev, or AGENT_OFFICE_DEV=1)
  *   --print  print the link, open nothing
  *   --host <name>  print the link for another device reaching this office
  *            through an HTTPS proxy on that name — `tailscale serve`'s

@@ -61,7 +61,7 @@ function logPromptsHint(level: string): string {
     // Why the level as a value: it is the setting's own word (off / summary / full), which stays English
     t('ui.chat.logPrompts.hint', { level, what: logPromptsWhat(level) }),
     t('ui.chat.logPrompts.where', { file: '~/.agent-office/settings.json' }),
-    `curl -X POST ${SETTINGS_URL} -H "Authorization: Bearer $(cat ~/.agent-office/auth-token)" -H 'Content-Type: application/json' -d '{"logPrompts":"${level === 'off' ? 'summary' : 'off'}"}'`,
+    `curl -X POST ${SETTINGS_URL} -H @<(printf 'Authorization: Bearer %s\\n' "$(cat ~/.agent-office/auth-token)") -H 'Content-Type: application/json' -d '{"logPrompts":"${level === 'off' ? 'summary' : 'off'}"}'`,
   ].join('\n')
 }
 

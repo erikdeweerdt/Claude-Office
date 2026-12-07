@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, removeOffice, type Office, type OfficeServer } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, removeOffice, type Office, type OfficeServer } from './helpers'
 import express from 'express'
 import { BURN_WINDOW_MS, HISTORY_POINTS, computeBurn, createStatusStore, mountStatus, validateStatus } from '../server/status.js'
 
@@ -73,7 +73,7 @@ describe('POST /status', () => {
     expect(res.status).toBe(200)
     expect(res.body).toEqual({ ok: true })
 
-    const summary = await request(office.server.app).get('/status')
+    const summary = await getAuthed(office.server, '/status')
     expect(summary.status).toBe(200)
     expect(summary.body.sessions).toHaveLength(1)
     expect(summary.body.sessions[0]).toMatchObject({
@@ -99,7 +99,7 @@ describe('POST /status', () => {
 
     // A later status replaces, never duplicates
     await postStatus(office.server, status({ cost: 0.02, context: { used: 6, size: 1000000, input: 60000, output: 400 } }))
-    const again = await request(office.server.app).get('/status')
+    const again = await getAuthed(office.server, '/status')
     expect(again.body.sessions).toHaveLength(1)
     expect(again.body.sessions[0].cost).toBe(0.02)
     expect(again.body.sessions[0].context.used).toBe(6)
@@ -148,7 +148,7 @@ describe('POST /status', () => {
     const stub = store(office).get('sess-only-subagents')
     expect(stub).toMatchObject({ sessionId: 'sess-only-subagents', cost: 0, context: { used: null, size: null, input: 0, output: 0 }, agents: [{ id: 'z', tokens: 10 }] })
 
-    const summary = await request(office.server.app).get('/status')
+    const summary = await getAuthed(office.server, '/status')
     expect(summary.body.sessions.find((s: any) => s.sessionId === SID).agents).toEqual(agents)
   })
 })
@@ -180,8 +180,9 @@ describe('POST /status token comparison', () => {
     expect(ok.body).toEqual({ ok: true })
     expect(store(office).has(SID)).toBe(true)
 
-    // Only same-length candidates reach the constant-time compare: the impostor and the real token
-    expect(spy).toHaveBeenCalledTimes(2)
+    // Only same-length candidates reach the constant-time compare: the impostor
+    // once (refused at the door), the real token twice (the door, then the route's own guard)
+    expect(spy).toHaveBeenCalledTimes(3)
   })
 })
 
@@ -363,7 +364,7 @@ describe('expiry', () => {
       const events = store(office).expireStale(Date.now() + 61_000)
       expect(events).toHaveLength(1)
       expect(events[0]).toMatchObject({ type: 'session_status', sessionId: SID, removed: true })
-      expect((await request(office.server.app).get('/status')).body.sessions).toEqual([])
+      expect((await getAuthed(office.server, '/status')).body.sessions).toEqual([])
     } finally {
       removeOffice(office)
     }
@@ -377,7 +378,7 @@ describe('WebSocket', () => {
 
   function connect(): Promise<{ next: (pred?: (m: any) => boolean) => Promise<any> }> {
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(url)
+      const ws = new WebSocket(url, officeProtocols(office.server))
       sockets.push(ws)
       const queue: any[] = []
       const waiters: Array<{ pred: (m: any) => boolean; resolve: (m: any) => void }> = []

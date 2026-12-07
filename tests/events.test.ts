@@ -4,7 +4,7 @@
 
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
-import { loadOffice, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
+import { getAuthed, loadOffice, postEvent, removeOffice, spawnAgent, type Office } from './helpers'
 
 describe('POST /event validation', () => {
   let office: Office
@@ -84,13 +84,13 @@ describe('agent_spawned', () => {
     expect(agent.spawnedAt).toBeTypeOf('number')
     expect(agent.lastActivityAt).toBe(agent.spawnedAt)
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.status).toBe(200)
     expect(agents.body.agents).toEqual([
       expect.objectContaining({ id: 'agent-toolu_01X', name: 'Tester', state: 'new-hire', unread: 0 }),
     ])
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     expect(chat.body.messages).toContainEqual(
       expect.objectContaining({ sender: 'Tester', role: 'test-engineer', text: 'starting: Write tests for parser' }),
     )
@@ -102,7 +102,7 @@ describe('agent_spawned', () => {
     expect(ev.agent).toBe(before)
     expect(office.server.activeAgents.get('agent-toolu_01X').name).toBe('Tester')
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     const starts = chat.body.messages.filter((m: any) => m.text.startsWith('starting:'))
     expect(starts).toHaveLength(1)
   })
@@ -252,11 +252,11 @@ describe('agent_completed', () => {
     expect(office.server.activeAgents.has('agent-toolu_01X')).toBe(false)
     vi.useRealTimers()
 
-    const chat = await request(office.server.app).get('/chat')
+    const chat = await getAuthed(office.server, '/chat')
     const done = chat.body.messages.filter((m: any) => m.text.startsWith('done:'))
     expect(done).toEqual([expect.objectContaining({ sender: 'Agent', text: 'done: The Bash command ran and printed hi.' })])
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toEqual([])
   })
 
@@ -333,9 +333,9 @@ describe('mcp_call and mcp_done', () => {
 
     // Transient: tracked in the map, but not an agent to draw — neither the
     // roster/snapshot nor the agent directory lists it
-    const roster = await request(office.server.app).get('/roster')
+    const roster = await getAuthed(office.server, '/roster')
     expect(roster.body.activeAgents.map((a: any) => a.id)).not.toContain(records[0].id)
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toEqual([])
 
     const done = await postEvent(office.server, { type: 'mcp_done', server: 'github' })
@@ -419,7 +419,7 @@ describe('agent_started (SubagentStart)', () => {
     expect([...office.server.pendingStarts.keys()]).toEqual(['sub-early-1', 'sub-early-2'])
 
     // Working events for a parked start still don't invent agents (15 s window is tiny next to a model turn)
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents.map((a: any) => a.id)).not.toContain('agent-sub-early-1')
 
     const spawn1 = await postEvent(office.server, {
@@ -509,7 +509,7 @@ describe('failed tool calls (agent_working with failed: true)', () => {
     expect(ok).not.toHaveProperty('failed')
     expect(agent).toMatchObject({ state: 'working', status: 'running: echo done', lastError: 'failed: Bash — Exit code 1' })
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toEqual([
       expect.objectContaining({ id: 'agent-toolu_01X', state: 'working', status: 'running: echo done', lastError: 'failed: Bash — Exit code 1' }),
     ])
@@ -541,7 +541,7 @@ describe('lineage (nested spawns)', () => {
     expect(res.status).toBe(200)
     expect(office.server.activeAgents.get('agent-child')).toMatchObject({ parentSubagentId: 'a29964dc791f62039', parentId: 'agent-parent' })
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toEqual([
       expect.objectContaining({ id: 'agent-parent' }),
       expect.objectContaining({ id: 'agent-child', parentId: 'agent-parent', parentSubagentId: 'a29964dc791f62039' }),
@@ -557,7 +557,7 @@ describe('lineage (nested spawns)', () => {
     spawnAgent(office.server, { id: 'agent-late-parent', name: 'Agent', role: 'general-purpose', task: 'y', agentType: 'general-purpose' })
     office.server.processEvent({ type: 'agent_linked', agentId: 'agent-late-parent', subagentId: 'sub-late-parent' })
 
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents).toContainEqual(expect.objectContaining({ id: 'agent-orphan', parentId: 'agent-late-parent', parentSubagentId: 'sub-late-parent' }))
   })
 

@@ -65,7 +65,7 @@ const AgentCard: React.FC<AgentCardProps> = ({ agentId, agent, sessions = [], on
         const token = getUiToken()
         const res = await fetch(inspectUrl(agentId), {
           signal: AbortSignal.timeout(1500),
-          // Without the UI token yet, a proxied page still needs one to read (src/officeAuth.ts)
+          // Without the UI token yet the page reads with the office token it was handed (src/officeAuth.ts)
           headers: token ? { Authorization: `Bearer ${token}` } : officeAuthHeaders(),
         })
         if (cancelled) return

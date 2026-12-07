@@ -362,6 +362,8 @@ Agents can also message each other directly — see [Agent-to-agent messages](do
 | `127.0.0.1:3333?season=autumn` | Any season or holiday by name, any day: `spring`, `summer`, `autumn`, `winter`, `halloween`, `easter`, `valentine` ([Seasons](docs/reference.md#seasons)) |
 | `127.0.0.1:3333?season=none` | No seasonal art, whatever the date |
 
+The `:3333` addresses are the Vite dev server `start-office.sh` starts. The office server lets that page in only in dev mode, which the script (and `npm run dev:all`) turns on with `--dev`; a server started with plain `npm run server` answers the built page on `:3334` alone.
+
 The theme, day/night mode, season and sound are also in **Settings** (the ⚙ at the right of the title bar) and are remembered per browser; a `?theme=` or `?season=` in the address still wins over what is stored there.
 
 ## Tech Stack
@@ -400,9 +402,11 @@ Claude-Office/
 ## Security
 
 - Server binds to `127.0.0.1` only — not exposed to the network. Phone mode is opt-in: `npm run lan` adds a separate watch-only listener on your LAN address (no API routes, its own viewer key, no prompts, commands, paths or task text); `npm run lan -- --full` serves the full office there instead, over HTTPS only, with a certificate made on this machine (compare its printed fingerprint on the first visit: nobody signed it), its own phone secret and a short allowlist of routes; and `AGENT_OFFICE_ALLOWED_HOSTS` lets `tailscale serve` reach the loopback server ([Phone mode](docs/reference.md#phone-mode))
-- Agent events, permission answers and wiping the chat need the auth token in `~/.agent-office/auth-token` (`0600` permissions); typing in the chat doesn't
-- The office page gets the token from the link the start script opens; without it the office is read-only
-- Hook requests are signed, so the token never appears on a command line
+- Nothing the office knows is open, even on `127.0.0.1`: every route and the WebSocket need the auth token in `~/.agent-office/auth-token` (`0600` permissions), or the office page's own token, which only a page holding that file token gets. `GET /health` (counts and the version) and the built page's files are the only exceptions
+- Agent events, permission answers and wiping the chat need the file token itself; the office page acts with its own
+- The office page gets the token from the link the start script opens; without it the page gets no office data and says to open the link
+- Hook requests are signed, and the office scripts read the token from the file, so it never appears on a command line
+- Only the server's own page is a trusted browser origin; the Vite page on `:3333` is too only when the server runs in dev mode (`node server/index.js --dev`, as `npm run dev:all` and `start-office.sh` start it, or `AGENT_OFFICE_DEV=1`)
 
 The full model is in the [reference](docs/reference.md#security).
 

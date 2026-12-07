@@ -222,7 +222,6 @@
       "notHooked": "{count} 个未接入",
       "needYou_one": "{count} 个需要你",
       "needYou_other": "{count} 个需要你",
-      "readOnlyHint": "只读：这个页面没有办公室令牌（或令牌已过期），所以服务器显示的办公室\n不含提示词、回复和命令行，权限对话框只能在终端里处理。\n请打开服务器启动时打印的链接，或在代码目录里运行 {command}：\n它会带着令牌打开办公室，之后这个浏览器会记住它。",
       "connection": {
         "connecting": "连接中…",
         "online": "在线",

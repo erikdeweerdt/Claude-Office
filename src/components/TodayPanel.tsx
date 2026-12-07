@@ -1,7 +1,8 @@
 /**
  * TodayPanel - the status strip's "Today" popover: the day's numbers from
  * GET /recap (server/recap.js), fetched each time it opens and every 30 s
- * while it stays open. Numbers only, so it shows the same on a read-only page.
+ * while it stays open. Numbers only; a page the server refused gets none
+ * (fetchRecap answers null, as for a server that is down).
  */
 
 import React, { useEffect, useRef, useState } from 'react'

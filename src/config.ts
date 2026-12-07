@@ -145,7 +145,7 @@ export async function loadRuntimeConfig({
 }: LoadRuntimeConfigOptions = {}): Promise<RuntimeConfig | null> {
   if (typeof fetchImpl !== 'function') return null
   try {
-    // Through an HTTPS proxy name this read needs the office token (src/officeAuth.ts); {} on loopback
+    // Like every route but /health this read needs a token: the office token the page was handed, before the UI token (src/officeAuth.ts)
     const res = await fetchImpl(`${base}/config`, { signal: AbortSignal.timeout(timeoutMs), headers: officeAuthHeaders() })
     if (!res.ok) return null
     const body = (await res.json()) as Partial<RuntimeConfig> | null

@@ -10,9 +10,13 @@
 # separately (same behaviour as before).
 #
 # The office opens with its token (scripts/open-office.mjs, the same as
-# `npm run open`): without it the page shows the office read-only. The
+# `npm run open`): without it the server gives the page nothing. The
 # browser gets a redirect page in $AGENT_OFFICE_HOME rather than the tokened
 # link itself, so the token never shows up on a command line in `ps`.
+#
+# The server starts in dev mode (--dev): only then does it let in a page
+# served by Vite on AGENT_OFFICE_UI_PORT / 3333. A server that was already
+# running is reused as it is; started without --dev it refuses the Vite page.
 #
 # Every process this script starts gets its own process group and a pid file
 # under $AGENT_OFFICE_HOME (~/.agent-office): server.pid, vite.pid and
@@ -163,7 +167,7 @@ if curl -sf "$SERVER_URL/health" > /dev/null 2>&1; then
     echo -e "${GREEN}[ok]${RESET} Server already running on port $SERVER_PORT"
 else
     echo -e "${CYAN}[...]${RESET} Starting WebSocket server..."
-    spawn node server/index.js
+    spawn node server/index.js --dev
     SERVER_PID=$SPAWNED_PID
     echo "$SERVER_PID" > "$SERVER_PID_FILE"
     STARTED_PIDS="$STARTED_PIDS $SERVER_PID"
@@ -217,7 +221,7 @@ else
 fi
 
 # Open in browser, with the office token (the bare address when there is no
-# token to open it with: the office then shows read-only)
+# token to open it with: the page then says to open the link)
 echo -e "${CYAN}[...]${RESET} Opening Agent Office..."
 if ! node "$SCRIPT_DIR/open-office.mjs" --dev; then
     open_target "$UI_URL"

@@ -16,7 +16,7 @@ import express from 'express'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
 import {
   BOT_SESSION_NAME, DEFAULT_POLL_MS, REGISTRY_STATES, REGISTRY_WAIT_SUMMARY,
   isBotSession, mainFromRegistry, mountRegistry, parseRegistryEntry, pidAlive,
@@ -354,10 +354,9 @@ describe('the registry roster in the office', () => {
 
   const reg = () => office.server.registry
   const session = (id: string) => office.server.sessions.get(id)
+  /** GET /sessions as the office page reads it (the UI token: no prompt text), or with `token` */
   const listed = async (id: string, token?: string) => {
-    const req = request(office.server.app).get('/sessions')
-    if (token) req.set('Authorization', `Bearer ${token}`)
-    const res = await req
+    const res = await getAuthed(office.server, '/sessions', token ?? office.server.UI_TOKEN)
     return res.body.sessions.find((s: any) => s.id === id)
   }
   /** WS messages since the last call */
@@ -394,7 +393,7 @@ describe('the registry roster in the office', () => {
     expect(office.server.REGISTRY_DIR).toBe(regDir)
     expect(reg().running).toBe(false)
     expect(reg().stats()).toEqual({ dir: regDir, watching: false, count: 0, lastScanAt: null })
-    const roster = await request(office.server.app).get('/registry')
+    const roster = await getAuthed(office.server, '/registry')
     expect(roster.body).toEqual({ dir: regDir, watching: false, count: 0, lastScanAt: null, entries: [] })
     expect(office.server.sessions.size).toBe(0)
     // Health counts sessions from the same map: none yet, and no hook has ever reached the server
@@ -424,7 +423,7 @@ describe('the registry roster in the office', () => {
     })])
     expect(events[0]).not.toHaveProperty('id')
 
-    const roster = await request(office.server.app).get('/registry')
+    const roster = await getAuthed(office.server, '/registry')
     expect(roster.body).toMatchObject({ dir: regDir, watching: false })
     expect(roster.body.entries).toEqual([{ sessionId: A, pid: process.pid, name: 'alpha-7f', status: 'busy', kind: 'interactive', hooked: false }])
     expect(roster.body.lastScanAt).toBeTypeOf('number')
@@ -523,12 +522,12 @@ describe('the registry roster in the office', () => {
 
     const open = await listed(B)
     expect(open).toMatchObject({ hooked: true, model: 'claude-haiku-5-5', registry: { name: 'beta-2c', status: 'idle' }, main: { state: 'working' } })
-    expect(open.main).not.toHaveProperty('lastPrompt')           // still token-gated
+    expect(open.main).not.toHaveProperty('lastPrompt')           // the office token's alone
     expect((await listed(B, office.server.AUTH_TOKEN)).main.lastPrompt).toBe('go')
 
     const events = await fresh()
     expect(events).toEqual([expect.objectContaining({ type: 'session_registry', sessionId: B, hooked: true, registry: expect.objectContaining({ status: 'idle' }), main: expect.objectContaining({ state: 'working', lastPrompt: 'go' }) })])
-    expect((await request(office.server.app).get('/registry')).body.entries).toEqual([expect.objectContaining({ sessionId: B, hooked: true })])
+    expect((await getAuthed(office.server, '/registry')).body.entries).toEqual([expect.objectContaining({ sessionId: B, hooked: true })])
 
     // A registry status change on a hooked session updates `registry` only
     writeEntry(regDir, { pid: process.ppid, sessionId: B, cwd: '/home/me/beta', name: 'beta-2c', status: 'waiting', statusUpdatedAt: 1792024890000 })
@@ -663,7 +662,7 @@ describe('the registry roster in the office', () => {
     writeEntry(regDir, { pid: process.pid, sessionId: E, cwd: '/home/me/Claude-Office', name: BOT_SESSION_NAME, nameSource: 'user', status: 'busy' })
     reg().scan()
     expect(session(E)).toBeUndefined()
-    expect((await request(office.server.app).get('/registry')).body.entries.map((e: any) => e.sessionId)).not.toContain(E)
+    expect((await getAuthed(office.server, '/registry')).body.entries.map((e: any) => e.sessionId)).not.toContain(E)
     expect(await fresh()).toEqual([])
     unlinkSync(join(regDir, `${process.pid}.json`))
     reg().scan()
@@ -674,7 +673,7 @@ describe('the registry roster in the office', () => {
     writeEntry(regDir, { pid: process.pid, sessionId: F, cwd: '/home/me/zeta', name: 'zeta-ff', status: 'waiting' })
     reg().scan()
     await fresh()
-    const { body } = await request(office.server.app).get('/sessions')
+    const { body } = await getAuthed(office.server, '/sessions')
     const active = body.sessions.filter((s: any) => s.state === 'active')
     expect(active.every((s: any) => typeof s.hooked === 'boolean' && typeof s.main?.state === 'string')).toBe(true)
     expect(active.filter((s: any) => s.hooked === false).map((s: any) => s.id)).toEqual([F])
@@ -688,7 +687,7 @@ describe('the registry roster in the office', () => {
   it('start() picks up a file written afterwards on its own (watch + poll) and stop() ends that', async () => {
     reg().start({ pollMs: 40 })
     expect(reg().running).toBe(true)
-    expect((await request(office.server.app).get('/registry')).body.watching).toBe(true)
+    expect((await getAuthed(office.server, '/registry')).body.watching).toBe(true)
     const child = liveChild()
     children.push(child)
     writeEntry(regDir, { pid: child.pid, sessionId: G, cwd: '/home/me/eta', name: 'eta-11', status: 'busy' })
@@ -762,7 +761,7 @@ describe('a permission dialog answered or dismissed in the terminal (the registr
 
     await registryStatus('idle')
     expect(office.server.permissions.get(id)).toMatchObject({ status: 'resolved_elsewhere', decidedBy: 'terminal' })
-    expect((await request(office.server.app).get('/permissions')).body.permissions).toEqual([])
+    expect((await getAuthed(office.server, '/permissions')).body.permissions).toEqual([])
     expect((await poll(id)).body).toMatchObject({ status: 'resolved_elsewhere' })
     const late = await decide(id, 'allow')
     expect(late.status).toBe(409)
@@ -801,7 +800,7 @@ describe('a permission dialog answered or dismissed in the terminal (the registr
     // Where the platform cannot say when pid 1 started, the pid check stands alone
     const tells = processStart(1) !== null
     expect(office.server.sessions.has(ghost)).toBe(!tells)
-    expect((await request(office.server.app).get('/registry')).body.entries.map((e: any) => e.sessionId).includes(ghost)).toBe(!tells)
+    expect((await getAuthed(office.server, '/registry')).body.entries.map((e: any) => e.sessionId).includes(ghost)).toBe(!tells)
     unlinkSync(join(regDir, '1.json'))
     office.server.registry.scan()
   })

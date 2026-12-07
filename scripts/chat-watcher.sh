@@ -17,12 +17,23 @@ POLL_INTERVAL=30
 LAST_TS=0
 STATE_DIR="${AGENT_OFFICE_HOME:-$HOME/.agent-office}"
 PID_FILE="$STATE_DIR/chat-watcher.pid"
+TOKEN_FILE="$STATE_DIR/auth-token"
+
+# curl with the office token (the file the server writes once it is up, the
+# same one the hook reads): every route but /health needs it. The header goes
+# in through a pipe (-H @file), never on curl's command line, which every
+# local user can read in `ps`.
+office_curl() {
+    local token=""
+    [ -r "$TOKEN_FILE" ] && token=$(<"$TOKEN_FILE")
+    curl -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"
+}
 
 mkdir -p "$STATE_DIR"
 echo $$ > "$PID_FILE"
 
 # Get initial timestamp so we don't reply to old messages
-LAST_TS=$(curl -s "$SERVER/chat" 2>/dev/null | python3 -c "
+LAST_TS=$(office_curl -s "$SERVER/chat" 2>/dev/null | python3 -c "
 import json,sys
 try:
     msgs = json.load(sys.stdin)['messages']
@@ -37,14 +48,15 @@ while true; do
     sleep "$POLL_INTERVAL"
 
     # Fetch new messages since last seen
-    RESPONSE=$(curl -s "$SERVER/chat?since=$LAST_TS" 2>/dev/null)
+    RESPONSE=$(office_curl -s "$SERVER/chat?since=$LAST_TS" 2>/dev/null)
     if [ -z "$RESPONSE" ]; then
         continue
     fi
 
     # Only messages a person typed: role 'default', not a system line, not
-    # directed at an agent, not a slash command. Our own replies and the
-    # server's starting:/done: announcements carry an agent role.
+    # directed at an agent, not a slash command, not a session transcript row
+    # (msg_type prompt / reply, which GET /chat returns to the token). Our own
+    # replies and the server's starting:/done: announcements carry an agent role.
     NEW_MSG=$(echo "$RESPONSE" | python3 -c "
 import json, sys
 try:
@@ -52,7 +64,8 @@ try:
     for m in msgs:
         sender = m.get('sender', '')
         if (sender and m.get('role', 'default') == 'default' and not m.get('is_system')
-                and not m.get('recipient') and not m.get('text', '').lstrip().startswith('/')):
+                and not m.get('recipient') and m.get('msg_type') not in ('prompt', 'reply')
+                and not m.get('text', '').lstrip().startswith('/')):
             print(f\"{m['timestamp']}|{sender}|{m['text']}\")
 except:
     pass

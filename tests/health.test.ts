@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, postEvent, removeOffice, type Office } from './helpers'
+import { listen, loadOffice, officeProtocols, postEvent, removeOffice, type Office } from './helpers'
 import { HEALTH_THROTTLE_MS, createHealth, readVersion } from '../server/health.js'
 
 const PKG_VERSION: string = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8')).version
@@ -19,9 +19,9 @@ const PKG_VERSION: string = JSON.parse(readFileSync(fileURLToPath(new URL('../pa
 type Message = Record<string, any>
 
 /** Connect and buffer every message; `next` resolves with the first one matching `pred`. */
-function connect(url: string): Promise<{ ws: WebSocket; next: (pred?: (m: Message) => boolean) => Promise<Message> }> {
+function connect(url: string, protocols: string[]): Promise<{ ws: WebSocket; next: (pred?: (m: Message) => boolean) => Promise<Message> }> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url)
+    const ws = new WebSocket(url, protocols)
     const queue: Message[] = []
     const waiters: Array<{ pred: (m: Message) => boolean; resolve: (m: Message) => void }> = []
     ws.on('message', raw => {
@@ -188,7 +188,7 @@ describe('GET /health and the health broadcast', () => {
   })
 
   it('rides on the WebSocket snapshot and goes out as a `health` event the moment a hook fires', async () => {
-    const client = await connect(`ws://127.0.0.1:${port}/ws`)
+    const client = await connect(`ws://127.0.0.1:${port}/ws`, officeProtocols(office.server))
     sockets.push(client.ws)
 
     const snapshot = await client.next(m => m.type === 'snapshot')
@@ -224,10 +224,14 @@ describe('GET /health and the health broadcast', () => {
     expect(office.server.app.locals.health.pending).toBe(true)
   })
 
-  it('stays open without a token and ahead of the static UI', async () => {
-    const res = await request(office.server.app).get('/health').set('Origin', 'http://localhost:3333')
+  it('stays open without a token and ahead of the static UI, the one route that does (a HEAD too)', async () => {
+    const res = await request(office.server.app).get('/health').set('Origin', `http://127.0.0.1:${office.server.PORT}`)
     expect(res.status).toBe(200)
     expect(res.headers['content-type']).toMatch(/json/)
     expect(res.body.uiAvailable).toBe(true)
+    expect((await request(office.server.app).head('/health')).status).toBe(200)
+    // Its neighbours do not: the open list is method and path exactly
+    expect((await request(office.server.app).post('/health').send({})).status).toBe(401)
+    expect((await request(office.server.app).get('/health/x')).status).toBe(401)
   })
 })

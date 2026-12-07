@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import WebSocket from 'ws'
-import { listen, loadOffice, officeProtocols, postAuthed, postEvent, removeOffice, type Office } from './helpers'
+import { getAuthed, getUi, listen, loadOffice, officeProtocols, postAuthed, postEvent, postUi, removeOffice, type Office } from './helpers'
 
 const ALPHA = {
   sessionId: 'aaaaaaaa-1111-4111-8111-111111111111',
@@ -37,8 +37,8 @@ const gp = (id: string, task: string) => ({ id, name: 'Agent', role: 'general-pu
 /** GET /chat with the office token: the transcript rows included. */
 const chatRows = async (office: Office) =>
   (await request(office.server.app).get('/chat').set('Authorization', `Bearer ${office.server.AUTH_TOKEN}`)).body.messages as Array<Record<string, any>>
-/** GET /chat as any other local process sees it. */
-const openChatRows = async (office: Office) => (await request(office.server.app).get('/chat')).body.messages as Array<Record<string, any>>
+/** GET /chat with the UI token (the office page): no transcript rows. Without any token it is a 401. */
+const openChatRows = async (office: Office) => (await getUi(office.server, '/chat')).body.messages as Array<Record<string, any>>
 const main = (office: Office, sessionId: string) => office.server.sessions.get(sessionId)?.main
 
 /** The `[main] ...` lines the server logged while `fn` ran. */
@@ -196,7 +196,7 @@ describe('logPrompts: what of the conversation is kept (GET/POST /settings)', ()
   it('defaults to summary (200 characters), is readable openly and changed with the token, and comes back after a restart from settings.json', async () => {
     const office = await loadOffice()
     offices.push(office)
-    expect((await request(office.server.app).get('/settings')).body).toEqual({ logPrompts: 'summary', answerPermissions: true, notifyPermissions: true, language: null, logPromptsLevels: ['off', 'summary', 'full'], languages: expect.any(Array) })
+    expect((await getAuthed(office.server, '/settings')).body).toEqual({ logPrompts: 'summary', answerPermissions: true, notifyPermissions: true, language: null, logPromptsLevels: ['off', 'summary', 'full'], languages: expect.any(Array) })
     expect(existsSync(join(office.dir, 'settings.json'))).toBe(false)  // nothing written until a change
 
     office.server.processEvent({ type: 'session_prompt', ...ALPHA, promptId: 'p-1', text: 'p'.repeat(500) })
@@ -218,7 +218,7 @@ describe('logPrompts: what of the conversation is kept (GET/POST /settings)', ()
     const again = await loadOffice({ dir: office.dir })
     offices.push(again)
     expect(again.server.settings.logPrompts).toBe('off')
-    expect((await request(again.server.app).get('/settings')).body.logPrompts).toBe('off')
+    expect((await getAuthed(again.server, '/settings')).body.logPrompts).toBe('off')
   })
 
   it('off: state transitions only — no text stored, broadcast or persisted; full: the whole 2000-character clamp', async () => {
@@ -316,12 +316,13 @@ describe('the transcript stays behind the token', () => {
     office.server.processEvent({ type: 'agent_spawned', ...ALPHA, agent: gp('agent-a1', 'Count etc') })
     office.server.processEvent({ type: 'session_prompt', ...ALPHA, promptId: 'p-1', text: 'count /etc please' })
     office.server.processEvent({ type: 'session_turn_end', ...ALPHA, promptId: 'p-1', text: '/etc has 154 entries.', backgroundTasks: [], crons: 0 })
-    await request(office.server.app).post('/chat').send({ sender: 'Antony', text: 'nice' })
+    await postUi(office.server, '/chat', { sender: 'Antony', text: 'nice' })
     await postAuthed(office.server, '/chat/reply', { sender: 'Reviewer', role: 'code-reviewer', recipient: 'Agent', text: 'ping' })
   })
   afterAll(() => removeOffice(office))
 
-  it('GET /chat without the token (the watcher, any local process) never returns prompt/reply rows; with it, it does; ?since and ?recipient behave the same', async () => {
+  it('GET /chat without the office token (the UI token) never returns prompt/reply rows; with it, it does; ?since and ?recipient behave the same; no token is a 401', async () => {
+    expect((await request(office.server.app).get('/chat')).status).toBe(401)
     const open = await openChatRows(office)
     expect(open.map(m => m.text)).toEqual(['starting: Count etc', 'nice', 'ping'])
     expect(open.some(m => m.msg_type === 'prompt' || m.msg_type === 'reply')).toBe(false)
@@ -331,16 +332,17 @@ describe('the transcript stays behind the token', () => {
       ['Agent', null], ['Boss', 'prompt'], ['Claude', 'reply'], ['Antony', null], ['Reviewer', 'message'],
     ])
 
-    const since = await request(office.server.app).get('/chat?since=1')
+    const since = await getUi(office.server, '/chat?since=1')
     expect(since.body.messages.map((m: any) => m.text)).toEqual(['starting: Count etc', 'nice', 'ping'])
     const sinceToken = await request(office.server.app).get('/chat?since=1').set('Authorization', `Bearer ${office.server.AUTH_TOKEN}`)
     expect(sinceToken.body.messages).toHaveLength(5)
-    const inbox = await request(office.server.app).get('/chat?recipient=Agent')
+    const inbox = await getUi(office.server, '/chat?recipient=Agent')
     expect(inbox.body.messages.map((m: any) => m.text)).toEqual(['ping'])
   })
 
-  it('GET /sessions leaves the prompt and reply text out of main unless the token is presented; the WS snapshot keeps them', async () => {
-    const open = await request(office.server.app).get('/sessions')
+  it('GET /sessions leaves the prompt and reply text out of main unless the office token is presented (the UI token is not enough); the WS snapshot keeps them', async () => {
+    expect((await request(office.server.app).get('/sessions')).status).toBe(401)
+    const open = await getUi(office.server, '/sessions')
     expect(open.body.sessions[0].main).toEqual({
       state: 'idle', since: expect.any(Number), waitingOn: 0, crons: 0, promptId: 'p-1',
       lastPromptAt: expect.any(Number), lastReplyAt: expect.any(Number),
@@ -915,7 +917,7 @@ describe('session_cwd (CwdChanged) and session_model (PostModelSwitch)', () => {
     }))
     expect(office.server.sessions.get(ALPHA.sessionId)).toMatchObject({ cwd: '/home/me/beta', project: 'beta' })
     expect(office.server.activeAgents.get('agent-a1').project).toBe('beta')
-    const agents = await request(office.server.app).get('/agents')
+    const agents = await getAuthed(office.server, '/agents')
     expect(agents.body.agents[0]).toMatchObject({ id: 'agent-a1', project: 'beta' })
 
     // The project is derived when the event has none; without a cwd nothing happens
@@ -1091,7 +1093,7 @@ describe('persistence', () => {
     const second = await loadOffice({ dir: first.dir })
     offices.push(second)
     expect(second.server.sessions.get(ALPHA.sessionId).main).toEqual(saved.sessions[0].main)
-    const list = await request(second.server.app).get('/sessions')
+    const list = await getAuthed(second.server, '/sessions')
     expect(list.body.sessions[0].main).toMatchObject({ state: 'waiting', waitingOn: 1 })
     // ...and the restored record keeps transitioning
     second.server.processEvent({ type: 'session_prompt', ...ALPHA, promptId: 'p-2', text: 'Agent "Count etc" finished', isWakeup: true, wakeupAgentId: 'a1' })
@@ -1144,7 +1146,7 @@ describe('POST /event body limit', () => {
     expect(huge.status).toBe(413)
     expect(huge.body).toEqual({ error: 'Request body too large' })
 
-    const chat = await request(office.server.app).post('/chat').send({ sender: 'x', text: 'y'.repeat(20_000) })
+    const chat = await postUi(office.server, '/chat', { sender: 'x', text: 'y'.repeat(20_000) })
     expect(chat.status).toBe(413)
     const settings = await postAuthed(office.server, '/settings', { logPrompts: 'summary', pad: 'z'.repeat(20_000) })
     expect(settings.status).toBe(413)
@@ -1181,7 +1183,7 @@ describe('MCP questions (Elicitation / ElicitationResult), auto-mode denials, te
     expect(main(office, ALPHA.sessionId)).toMatchObject({ state: 'needs-you', needsYou: { kind: 'elicitation', summary: 'github', promptId: 'q-1', since: expect.any(Number) } })
     expect(main(office, ALPHA.sessionId).needsYou).not.toHaveProperty('message')
     // GET /sessions without the token, and the agents.json-backed record: the server name, never the question
-    const open = await request(office.server.app).get('/sessions')
+    const open = await getAuthed(office.server, '/sessions')
     const session = open.body.sessions.find((s: any) => s.id === ALPHA.sessionId)
     expect(session.main.needsYou).toEqual({ kind: 'elicitation', summary: 'github', promptId: 'q-1', since: expect.any(Number) })
     expect(JSON.stringify(open.body)).not.toContain('provide your token')
@@ -1232,7 +1234,7 @@ describe('MCP questions (Elicitation / ElicitationResult), auto-mode denials, te
     const res = await postEvent(office.server, { type: 'session_elicitation_done', ...ALPHA, server: 'github', elicitationAction: 'sudo', content: { token: 'hunter2' } })
     expect(res.status).toBe(200)
     expect(main(office, ALPHA.sessionId).state).toBe('working')
-    const card = await request(office.server.app).get(`/agents/main-${ALPHA.sessionId}`)
+    const card = await getAuthed(office.server, `/agents/main-${ALPHA.sessionId}`)
     const texts = card.body.history.map((h: any) => h.text)
     expect(texts).toContain('github question declined')
     expect(texts).toContain('github question done')
@@ -1242,7 +1244,7 @@ describe('MCP questions (Elicitation / ElicitationResult), auto-mode denials, te
   it('PermissionDenied: a failed agent_working that says denied, on the main thread or the worker that asked', async () => {
     const ev = office.server.processEvent({ type: 'agent_working', ...ALPHA, status: 'denied: Bash (auto mode — Irreversible Local Destruction)', failed: true, denied: true, tool: 'Bash' })
     expect(ev).toMatchObject({ type: 'agent_working', status: 'denied: Bash (auto mode — Irreversible Local Destruction)', failed: true, denied: true, sessionId: ALPHA.sessionId })
-    const card = await request(office.server.app).get(`/agents/main-${ALPHA.sessionId}`)
+    const card = await getAuthed(office.server, `/agents/main-${ALPHA.sessionId}`)
     expect(card.body.history.at(-1)).toMatchObject({ kind: 'failed', tool: 'Bash', text: 'denied: Bash (auto mode — Irreversible Local Destruction)' })
 
     office.server.processEvent({ type: 'agent_spawned', ...ALPHA, agent: gp('agent-d1', 'deploy things') })
@@ -1266,7 +1268,7 @@ describe('MCP questions (Elicitation / ElicitationResult), auto-mode denials, te
     const res = await postEvent(office.server, { type: 'teammate_idle', ...ALPHA, name: 'researcher' })
     expect(res.status).toBe(200)
     expect(office.server.processEvent({ type: 'teammate_idle', ...ALPHA, name: 'tester' })).toBeNull()
-    const card = await request(office.server.app).get(`/agents/main-${ALPHA.sessionId}`)
+    const card = await getAuthed(office.server, `/agents/main-${ALPHA.sessionId}`)
     expect(card.body.history.map((h: any) => h.text)).toEqual(expect.arrayContaining(['teammate researcher idle', 'teammate tester idle']))
   })
 })

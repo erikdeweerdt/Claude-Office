@@ -217,7 +217,6 @@
       "sessions_other": "{count} 個 session",
       "notHooked": "{count} 個未掛接",
       "needYou_other": "{count} 個需要你",
-      "readOnlyHint": "唯讀：此頁面沒有辦公室 token（或是舊 token），因此伺服器顯示的辦公室\n沒有提示、回覆或指令列，權限對話框也只能在終端機回應。\n請開啟伺服器啟動時印出的連結，或在專案目錄執行 {command}：\n它會用附帶 token 的連結開啟辦公室，這個瀏覽器之後會記住它。",
       "connection": {
         "connecting": "連線中…",
         "online": "已連線",

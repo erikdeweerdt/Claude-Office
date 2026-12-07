@@ -16,8 +16,9 @@ import argparse, json, os, sys, urllib.error, urllib.parse, urllib.request
 PORT = os.environ.get("AGENT_OFFICE_PORT", "3334")
 BASE = "http://127.0.0.1:" + PORT
 # The office token, written by the server once it is up — the same file the
-# hook reads. Every call that speaks as an agent (/chat/reply, /chat/inbox/read)
-# needs it; reads (/agents, /chat) do not.
+# hook reads. Every call needs it: the server answers nothing but /health
+# without it, and the ones that speak as an agent (/chat/reply,
+# /chat/inbox/read) accept nothing less.
 TOKEN_FILE = os.path.join(os.environ.get("AGENT_OFFICE_HOME") or os.path.expanduser("~/.agent-office"), "auth-token")
 
 

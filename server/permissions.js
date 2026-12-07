@@ -49,8 +49,9 @@
  *   store.create(fields)                  -> { permission, wait: { pollMs, deadline } }
  *   GET  /permission/:id?wait=<s>         (token) long-poll: { status, deadline, decision?, proof? }
  *   POST /permission/:id { decision }     (UI token or token) allow | allow-remember | deny
- *   GET  /permissions                     (open) the pending ones; the command line and
- *                                         the suggestions only with a token (redactPermission)
+ *   GET  /permissions                     (UI token or token, server/index.js) the pending
+ *                                         ones; the command line and the suggestions only
+ *                                         with one of those (redactPermission)
  *
  * Broadcasts: permission_request on creation, permission_extended when a
  * deadline moves, permission_resolved {permissionId, status, decidedBy} on
@@ -125,8 +126,8 @@ function toJSON(rec) {
  * project, the deadline) but not `detail` — the full command, path or tool
  * input — nor the suggestions (rules that may quote the command), or the
  * callKey (a hash of the tool input, which would confirm a guessed command).
- * Used for GET /permissions and the WebSocket's
- * read-only connections (server/index.js).
+ * Used for GET /permissions without a bearer token (a request signature)
+ * and the LAN tier's snapshot (server/index.js).
  */
 export function redactPermission(rec) {
   if (!rec || typeof rec !== 'object') return rec

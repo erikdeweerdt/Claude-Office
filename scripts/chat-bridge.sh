@@ -10,6 +10,17 @@ SERVER="http://127.0.0.1:${AGENT_OFFICE_PORT:-3334}"
 STATE_DIR="${AGENT_OFFICE_HOME:-$HOME/.agent-office}"
 LAST_TS_FILE="$STATE_DIR/chat-bridge-last-ts"
 PENDING_FILE="$STATE_DIR/chat-pending"
+TOKEN_FILE="$STATE_DIR/auth-token"
+
+# curl with the office token (the file the server writes once it is up, the
+# same one the hook reads): every route but /health needs it. The header goes
+# in through a pipe (-H @file), never on curl's command line, which every
+# local user can read in `ps`.
+office_curl() {
+    local token=""
+    [ -r "$TOKEN_FILE" ] && token=$(<"$TOKEN_FILE")
+    curl -H @<(printf 'Authorization: Bearer %s\n' "$token") "$@"
+}
 
 mkdir -p "$STATE_DIR"
 
@@ -27,7 +38,7 @@ if ! curl -sf "$SERVER/health" > /dev/null 2>&1; then
 fi
 
 # Check AI toggle
-AI_STATE=$(curl -sf "$SERVER/chat/cron-state" 2>/dev/null || echo '{}')
+AI_STATE=$(office_curl -sf "$SERVER/chat/cron-state" 2>/dev/null || echo '{}')
 IS_PAUSED=$(echo "$AI_STATE" | python3 -c "import sys,json; d=json.load(sys.stdin); print('true' if d.get('paused') else 'false')" 2>/dev/null || echo "true")
 
 if [ "$IS_PAUSED" = "true" ]; then
@@ -36,15 +47,17 @@ if [ "$IS_PAUSED" = "true" ]; then
 fi
 
 # Fetch new messages
-RESPONSE=$(curl -sf "$SERVER/chat?since=$LAST_TS" 2>/dev/null || echo '{"messages":[]}')
+RESPONSE=$(office_curl -sf "$SERVER/chat?since=$LAST_TS" 2>/dev/null || echo '{"messages":[]}')
 
-# Messages a person typed (role 'default', not system, not directed, not a slash command)
+# Messages a person typed (role 'default', not system, not directed, not a
+# slash command, not a session transcript row: msg_type prompt / reply)
 NEW_MSGS=$(echo "$RESPONSE" | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
 msgs = data.get('messages', [])
 user_msgs = [m for m in msgs if m.get('role', 'default') == 'default' and not m.get('is_system')
-             and not m.get('recipient') and not m.get('text', '').lstrip().startswith('/')]
+             and not m.get('recipient') and m.get('msg_type') not in ('prompt', 'reply')
+             and not m.get('text', '').lstrip().startswith('/')]
 for m in user_msgs:
     print(f\"{m['sender']}: {m['text']}\")
 # Update last seen to latest timestamp
