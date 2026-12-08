@@ -33,8 +33,10 @@ const T0 = 1_760_000_000_000
 const SEC = 1_000
 const MIN = 60 * SEC
 
-const fail = (at: number, tool = 'Bash', agent?: { id: string; name: string }): IncidentInput =>
-  ({ type: 'failure', at, tool, agentId: agent?.id, agentName: agent?.name })
+const fail = (at: number, tool = 'Bash', agent?: { id: string; name: string }, sessionId?: string): IncidentInput =>
+  ({ type: 'failure', at, tool, agentId: agent?.id, agentName: agent?.name, sessionId })
+const failIn = (at: number, sessionId: string, tool = 'Bash', agent?: { id: string; name: string }): IncidentInput =>
+  fail(at, tool, agent, sessionId)
 const event = (at: number, id: string): IncidentInput => ({ type: 'random-event', at, id })
 const cmd = (at: number, c: 'incident' | 'all-clear', reason?: 'manual' | 'remote' | 'restored'): IncidentInput =>
   ({ type: 'command', at, cmd: c, reason })
@@ -56,10 +58,14 @@ function run(inputs: IncidentInput[], start: IncidentState = createIncidentState
   return { state, transitions }
 }
 
-const threeFailures = (at: number) => [fail(at - 2 * MIN), fail(at - MIN, 'Edit'), fail(at, 'Bash')]
+const threeFailures = (at: number) => [
+  failIn(at - 2 * MIN + SEC, 's1'),
+  failIn(at - MIN, 's2', 'Edit'),
+  failIn(at, 's3'),
+]
 
 describe('incident mode — entry', () => {
-  it('starts after 3 failed tool calls inside 5 minutes', () => {
+  it('starts after failures in 3 sessions within 2 minutes', () => {
     const { state, transitions } = run(threeFailures(T0))
     expect(state.variant).toBe('incident')
     expect(state.reason).toBe('failures')
@@ -70,17 +76,40 @@ describe('incident mode — entry', () => {
     expect(transitions[0].entered).toBe('failures')
   })
 
-  it('stays off with 2 failures, or 3 spread over more than 5 minutes', () => {
-    expect(run([fail(T0), fail(T0 + MIN)]).state.variant).toBe('none')
-    // The first failure falls out of the window before the third arrives
-    const spread = run([fail(T0), fail(T0 + 2 * MIN), fail(T0 + 5 * MIN + SEC)])
+  it('stays off with 2 failures, or failures in 3 sessions spread over more than 2 minutes', () => {
+    expect(run([failIn(T0, 's1'), failIn(T0 + MIN, 's2')]).state.variant).toBe('none')
+    const spread = run([
+      failIn(T0, 's1'),
+      failIn(T0 + 61 * SEC, 's2'),
+      failIn(T0 + 125 * SEC, 's3'),
+    ])
     expect(spread.state.variant).toBe('none')
     expect(spread.state.failures).toHaveLength(2)
   })
 
+  it('does not open for repeated failures from one session, including its subagents', () => {
+    const { state } = run([
+      failIn(T0, 's1', 'Bash', { id: 'agent-1', name: 'Claude' }),
+      failIn(T0 + SEC, 's1', 'Read', { id: 'agent-2', name: 'Explore' }),
+      failIn(T0 + 2 * SEC, 's1', 'Edit'),
+      failIn(T0 + 3 * SEC, 's1', 'Bash'),
+    ])
+    expect(state.variant).toBe('none')
+  })
+
+  it('uses agent ids without a session id and groups anonymous failures together', () => {
+    const agents = run([
+      fail(T0, 'Bash', { id: 'a1', name: 'One' }),
+      fail(T0 + SEC, 'Bash', { id: 'a2', name: 'Two' }),
+      fail(T0 + 2 * SEC, 'Bash', { id: 'a3', name: 'Three' }),
+    ])
+    expect(agents.state.variant).toBe('incident')
+    expect(run([fail(T0), fail(T0 + SEC), fail(T0 + 2 * SEC), fail(T0 + 3 * SEC)]).state.variant).toBe('none')
+  })
+
   it('prunes failures older than the window while idle', () => {
-    const { state } = run([fail(T0), fail(T0 + 6 * MIN)])
-    expect(state.failures.map(f => f.at)).toEqual([T0 + 6 * MIN])
+    const { state } = run([failIn(T0, 's1'), failIn(T0 + 3 * MIN, 's2')])
+    expect(state.failures.map(f => f.at)).toEqual([T0 + 3 * MIN])
     expect(recentFailures([{ at: T0, tool: 'Bash' }], T0 + INCIDENT_CONFIG.failureWindowMs + 1)).toEqual([])
   })
 
@@ -168,19 +197,30 @@ describe('incident mode — exit', () => {
     expect(t.exited?.endedBy).toBe('all-clear')
   })
 
-  it('auto-exits 10 minutes after the LAST failure, not after the start', () => {
+  it('only restarts a full incident clock when failures in 3 sessions meet the rule again', () => {
     const running = run(threeFailures(T0)).state
-    // Another failure 5 min in pushes the quiet-period clock out
-    const extended = reduceIncident(running, fail(T0 + 5 * MIN, 'Grep')).state
-    expect(extended.expiresAt).toBe(T0 + 15 * MIN)
-    expect(extended.failures).toHaveLength(4)
+    const loneAt = T0 + 2 * MIN + SEC
+    const lone = reduceIncident(running, failIn(loneAt, 's4', 'Grep')).state
+    expect(lone.expiresAt).toBe(T0 + INCIDENT_CONFIG.autoExitMs)
+    expect(lone.failures).toHaveLength(4)
 
-    const early = reduceIncident(extended, tick(T0 + 15 * MIN - SEC))
+    const lastFailureAt = T0 + 4 * MIN + 2 * SEC
+    const extended = run([
+      failIn(T0 + 4 * MIN, 's5'),
+      failIn(T0 + 4 * MIN + SEC, 's6'),
+      failIn(lastFailureAt, 's7'),
+    ], lone).state
+    expect(extended.expiresAt).toBe(lastFailureAt + INCIDENT_CONFIG.autoExitMs)
+
+    const early = reduceIncident(extended, tick(lastFailureAt + INCIDENT_CONFIG.autoExitMs - SEC))
     expect(early.state).toBe(extended)
 
-    const done = reduceIncident(extended, tick(T0 + 15 * MIN))
+    const done = reduceIncident(extended, tick(lastFailureAt + INCIDENT_CONFIG.autoExitMs))
     expect(done.state.variant).toBe('none')
-    expect(done.exited).toMatchObject({ endedBy: 'timeout', failureCount: 4, lastTool: 'Grep', durationMs: 15 * MIN })
+    expect(done.exited).toMatchObject({
+      endedBy: 'timeout', failureCount: 7, lastTool: 'Bash',
+      durationMs: lastFailureAt + INCIDENT_CONFIG.autoExitMs - T0,
+    })
   })
 
   it('a mini-incident ends on deploy-success; a full incident ignores it', () => {
@@ -211,29 +251,41 @@ describe('incident mode — exit', () => {
     expect(reduceIncident(full, event(T0 + SEC, 'deploy-fail')).state).toBe(full)
   })
 
-  it('a mini-incident that crosses the failure threshold becomes a full one', () => {
+  it('one session keeps a mini-incident mini, while 3 sessions turn it into a full one', () => {
     const mini = run([event(T0, 'deploy-fail')]).state
-    const oneFailure = reduceIncident(mini, fail(T0 + 10 * SEC)).state
-    expect(oneFailure.mini).toBe(true)
-    expect(oneFailure.expiresAt).toBe(T0 + 90 * SEC) // still on the 90 s clock
+    const oneFailure = reduceIncident(mini, failIn(T0 + 10 * SEC, 's1')).state
+    const repeated = run([
+      failIn(T0 + 20 * SEC, 's1'),
+      failIn(T0 + 30 * SEC, 's2'),
+    ], oneFailure).state
+    expect(repeated.mini).toBe(true)
+    expect(repeated.expiresAt).toBe(T0 + 90 * SEC)
 
-    const { state } = run([fail(T0 + 20 * SEC), fail(T0 + 30 * SEC)], oneFailure)
+    const state = reduceIncident(repeated, failIn(T0 + 40 * SEC, 's3')).state
     expect(state.mini).toBe(false)
     expect(state.reason).toBe('failures')
-    expect(state.expiresAt).toBe(T0 + 30 * SEC + INCIDENT_CONFIG.autoExitMs)
+    expect(state.expiresAt).toBe(T0 + 40 * SEC + INCIDENT_CONFIG.autoExitMs)
     expect(state.startedAt).toBe(T0) // the incident started when the deploy failed
   })
 
   it('after an exit the window is empty: three fresh failures are needed again', () => {
     const ended = reduceIncident(run(threeFailures(T0)).state, cmd(T0 + MIN, 'all-clear')).state
-    expect(run([fail(T0 + 2 * MIN), fail(T0 + 3 * MIN)], ended).state.variant).toBe('none')
-    expect(run([fail(T0 + 2 * MIN), fail(T0 + 3 * MIN), fail(T0 + 4 * MIN)], ended).state.variant).toBe('incident')
+    expect(run([failIn(T0 + 2 * MIN, 's1'), failIn(T0 + 3 * MIN, 's2')], ended).state.variant).toBe('none')
+    expect(run([
+      failIn(T0 + 2 * MIN + SEC, 's1'),
+      failIn(T0 + 2 * MIN + 2 * SEC, 's2'),
+      failIn(T0 + 2 * MIN + 3 * SEC, 's3'),
+    ], ended).state.variant).toBe('incident')
   })
 
   it('the summary names the agents whose tool calls failed, first seen first', () => {
     const dbg = { id: 'a1', name: 'Debugger' }
     const tst = { id: 'a2', name: 'Tester' }
-    const { state } = run([fail(T0, 'Bash', dbg), fail(T0 + SEC, 'Edit', tst), fail(T0 + 2 * SEC, 'Bash', dbg)])
+    const { state } = run([
+      failIn(T0, 's1', 'Bash', dbg),
+      failIn(T0 + SEC, 's2', 'Edit', tst),
+      failIn(T0 + 2 * SEC, 's3', 'Bash', dbg),
+    ])
     const t = reduceIncident(state, cmd(T0 + MIN, 'all-clear'))
     expect(t.exited?.participants).toEqual(['Debugger', 'Tester'])
   })
@@ -269,7 +321,11 @@ describe('incident mode — formatting', () => {
   it('writes a one-line postmortem card', () => {
     // Third failure lands at T0, so the incident id and clock start there
     const t = reduceIncident(
-      run([fail(T0 - 2 * SEC, 'Bash', { id: 'a1', name: 'Debugger' }), fail(T0 - SEC, 'Edit'), fail(T0, 'Bash')]).state,
+      run([
+        failIn(T0 - 2 * SEC, 's1', 'Bash', { id: 'a1', name: 'Debugger' }),
+        failIn(T0 - SEC, 's2', 'Edit'),
+        failIn(T0, 's3', 'Bash'),
+      ]).state,
       cmd(T0 + 4 * MIN + 12 * SEC, 'all-clear'),
     )
     expect(formatPostmortem(t.exited!)).toBe(
@@ -287,7 +343,7 @@ describe('incident mode — formatting', () => {
   })
 
   it('posts an entry line per reason, stays quiet for relayed entries, and always posts the postmortem', () => {
-    expect(incidentTransitionLines(run(threeFailures(T0)).transitions[0])[0]).toContain('3 tool failures in 5 min')
+    expect(incidentTransitionLines(run(threeFailures(T0)).transitions[0])[0]).toContain('Failures in 3 sessions within 2 min')
     expect(incidentTransitionLines(run([event(T0, 'deploy-fail')]).transitions[0])[0]).toContain('Mini-incident')
     expect(incidentTransitionLines(reduceIncident(createIncidentState(), cmd(T0, 'incident')))[0]).toContain('INCIDENT MODE ON')
     expect(incidentTransitionLines(reduceIncident(createIncidentState(), pin(T0)))[0]).toContain('?variant=incident')
@@ -355,18 +411,23 @@ describe('incident mode — signals (what the Bash commands meant)', () => {
 
   it('three failed builds open it under their own name', () => {
     const { state, transitions } = run([
-      signal(T0 - 2 * MIN, 'build_failed', { detail: '2 errors' }),
-      signal(T0 - MIN, 'build_failed', { detail: '1 error' }),
-      signal(T0, 'build_failed', { detail: '4 errors' }),
+      signal(T0 - 2 * MIN + SEC, 'build_failed', { detail: '2 errors', sessionId: 's1' }),
+      signal(T0 - MIN, 'build_failed', { detail: '1 error', sessionId: 's2' }),
+      signal(T0, 'build_failed', { detail: '4 errors', sessionId: 's3' }),
     ])
     expect(state.variant).toBe('incident')
     expect(state.reason).toBe('failures')
     expect(state.failures.map(f => f.tool)).toEqual(['build', 'build', 'build'])
-    expect(incidentTransitionLines(transitions[0])[0]).toBe('🔴 3 tool failures in 5 min — INCIDENT MODE ON. Prod is down. Everyone to the war room. Latest: build failed in api: 4 errors.')
+    expect(incidentTransitionLines(transitions[0])[0]).toBe('🔴 Failures in 3 sessions within 2 min: INCIDENT MODE ON. Prod is down. Everyone to the war room. Latest: build failed in api: 4 errors.')
   })
 
   it('a failed test run names its reason for the summary ("tests failed in api: 3 failing")', () => {
-    const { state } = run([fail(T0 - MIN), fail(T0 - SEC), signal(T0, 'test_failed', { detail: '3 failing' })])
+    const { state } = run([
+      failIn(T0 - MIN, 's1'),
+      failIn(T0 - SEC, 's2'),
+      failIn(T0, 's3'),
+      signal(T0 + 50, 'test_failed', { detail: '3 failing', sessionId: 's3' }),
+    ])
     expect(state.variant).toBe('incident')
     const t = reduceIncident(state, cmd(T0 + MIN, 'all-clear'))
     expect(t.exited?.cause).toBe('tests failed in api: 3 failing')
@@ -375,11 +436,18 @@ describe('incident mode — signals (what the Bash commands meant)', () => {
 
   it('a signal names the plain tool failure the same call logged a moment before instead of counting it twice', () => {
     // App.tsx hears the failed Bash call (agent_working failed) and then its test_failed signal
-    const plainThenSignal = (at: number) => [fail(at, 'Bash'), signal(at + 50, 'test_failed', { detail: '1 failing' })]
-    const twoRuns = run([...plainThenSignal(T0 - MIN), ...plainThenSignal(T0)].map(i => ({ ...i, sessionId: 's1' }) as IncidentInput))
+    const plainThenSignal = (at: number, sessionId: string) => [
+      failIn(at, sessionId, 'Bash'),
+      signal(at + 50, 'test_failed', { detail: '1 failing', sessionId }),
+    ]
+    const twoRuns = run([...plainThenSignal(T0 - MIN, 's1'), ...plainThenSignal(T0, 's2')])
     expect(twoRuns.state.variant).toBe('none')
     expect(twoRuns.state.failures.map(f => f.tool)).toEqual(['test', 'test'])
-    expect(run([...plainThenSignal(T0 - 2 * MIN), ...plainThenSignal(T0 - MIN), ...plainThenSignal(T0)].map(i => ({ ...i, sessionId: 's1' }) as IncidentInput)).state.variant).toBe('incident')
+    expect(run([
+      ...plainThenSignal(T0 - MIN, 's1'),
+      ...plainThenSignal(T0 - SEC, 's2'),
+      ...plainThenSignal(T0, 's3'),
+    ]).state.variant).toBe('incident')
     // Another session's failure is not the same call
     const other = run([{ ...fail(T0, 'Bash'), sessionId: 's2' } as IncidentInput, signal(T0 + 50, 'test_failed')])
     expect(other.state.failures.map(f => f.tool)).toEqual(['Bash', 'test'])
@@ -395,7 +463,11 @@ describe('incident mode — signals (what the Bash commands meant)', () => {
     const quiet = run([fail(T0)]).state
     expect(reduceIncident(quiet, signal(T0 + SEC, 'test_ok')).state).toBe(quiet)
 
-    const burning = run([signal(T0 - 2 * MIN, 'test_failed'), signal(T0 - MIN, 'build_failed'), signal(T0, 'test_failed')]).state
+    const burning = run([
+      signal(T0 - 2 * MIN + SEC, 'test_failed', { sessionId: 's1' }),
+      signal(T0 - MIN, 'build_failed', { sessionId: 's2' }),
+      signal(T0, 'test_failed', { sessionId: 's3' }),
+    ]).state
     expect(burning.variant).toBe('incident')
     // Tests green, build still red: still burning
     const half = reduceIncident(burning, signal(T0 + MIN, 'test_ok'))
@@ -405,6 +477,15 @@ describe('incident mode — signals (what the Bash commands meant)', () => {
     expect(all.exited).toMatchObject({ endedBy: 'resolved', failureCount: 3 })
     // A green test run does not fix a failed deploy
     expect(reduceIncident(run([signal(T0, 'deploy_fail')]).state, signal(T0 + MIN, 'test_ok')).state.variant).toBe('incident')
+  })
+
+  it('repeated red build and test runs in one session do not open an incident', () => {
+    const state = run([
+      signal(T0, 'build_failed', { sessionId: 's1' }),
+      signal(T0 + 20 * SEC, 'test_failed', { sessionId: 's1' }),
+      signal(T0 + 40 * SEC, 'build_failed', { sessionId: 's1' }),
+    ]).state
+    expect(state.variant).toBe('none')
   })
 
   it('pushes, starts and interrupted runs change nothing; a failed deploy turns a mini-incident into a real one', () => {

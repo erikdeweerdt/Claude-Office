@@ -12,17 +12,17 @@
  *      `useIncident`, `subscribeIncidentTransitions`) that mirrors the
  *      theme.ts pattern: module state + listeners + localStorage.
  *
- * Entry: 3 failed tool calls inside 5 min (a failed build or test run
- * counts, under its own name), a real deploy failing (a `deploy_fail`
+ * Entry: failures in 3 sessions within 2 min (a failed build or test run
+ * counts under its own name), a real deploy failing (a `deploy_fail`
  * signal: at once), a `deploy-fail` / `who-broke-build` random event (90 s
  * mini-incident), `/incident` in the chat (relayed by the server as a
  * `variant_change` event), or `?variant=incident` (pins it; auto-exit off,
  * for screenshots).
- * Exit: `/all-clear`, 10 min without a new failure, a deploy that went out
- * (`deploy_success` signal), the last red build or test run going green
- * again, or `deploy-success` during a mini-incident. Exit records
- * `agent-office-last-incident`, which the "days since last incident" sign
- * reads in every mode.
+ * Exit: `/all-clear`, 10 min after opening or after the last failure that
+ * met the rule again, a deploy that went out (`deploy_success` signal), the
+ * last red build or test run going green again, or `deploy-success` during
+ * a mini-incident. Exit records `agent-office-last-incident`, which the
+ * "days since last incident" sign reads in every mode.
  *
  * Signals (src/signals.ts) arrive right after the failed tool call that
  * carried them, which this machine has already counted as a plain failure:
@@ -71,7 +71,7 @@ export interface IncidentState {
   pinned: boolean
   /** When the incident auto-exits (null while pinned or when idle). */
   expiresAt: number | null
-  /** Idle: failures inside the 5 min window. Incident: every failure since it started. */
+  /** Idle: failures inside the 2 min window. Incident: every failure since it started. */
   failures: IncidentFailure[]
   /**
    * Deploys, builds and test runs whose last run failed, as `family:target`
@@ -129,8 +129,8 @@ export interface IncidentTransition {
 }
 
 export const INCIDENT_CONFIG = {
-  failureThreshold: 3,
-  failureWindowMs: 5 * 60_000,
+  failureSessions: 3,
+  failureWindowMs: 2 * 60_000,
   autoExitMs: 10 * 60_000,
   miniIncidentMs: 90_000,
   /** Random-event ids that start a mini-incident. */
@@ -185,7 +185,7 @@ function begin(state: IncidentState, reason: IncidentReason, at: number, mini: b
       mini,
       pinned: false,
       expiresAt,
-      // Failures from the last 5 min are context for this incident
+      // Failures from the last 2 min are context for this incident
       failures: recentFailures(state.failures, at),
       red: state.red,
     },
@@ -221,22 +221,37 @@ function finish(state: IncidentState, at: number, endedBy: IncidentEndedBy): Inc
   }
 }
 
+function failureSource(failure: IncidentFailure): string {
+  if (failure.sessionId) return `session:${failure.sessionId}`
+  if (failure.agentId) return `agent:${failure.agentId}`
+  return 'anonymous'
+}
+
+function distinctFailureSources(failures: IncidentFailure[]): number {
+  return new Set(failures.map(failureSource)).size
+}
+
+function failureRuleHolds(failures: IncidentFailure[], at: number): boolean {
+  return distinctFailureSources(recentFailures(failures, at)) >= INCIDENT_CONFIG.failureSessions
+}
+
 /**
  * One more failure: idle, it may cross the threshold; during an incident it
- * joins the log and restarts the quiet-period clock (a mini-incident that
- * crosses the threshold becomes a full one).
+ * joins the log and restarts the clock only when the rule holds again (a
+ * mini-incident that crosses the threshold becomes a full one).
  */
 function addFailure(state: IncidentState, failures: IncidentFailure[], at: number): IncidentTransition {
   if (state.variant === 'incident') {
     const log = failures.slice(-INCIDENT_CONFIG.maxFailures)
-    const crossed = state.mini && recentFailures(log, at).length >= INCIDENT_CONFIG.failureThreshold
+    const holds = failureRuleHolds(log, at)
+    const crossed = state.mini && holds
     const mini = state.mini && !crossed
-    // Every failure in a full incident restarts the 10 min quiet-period clock
-    const expiresAt = state.pinned ? null : mini ? state.expiresAt : at + INCIDENT_CONFIG.autoExitMs
+    // A full incident restarts its 10 min clock only when the rule holds again
+    const expiresAt = state.pinned ? null : mini ? state.expiresAt : holds ? at + INCIDENT_CONFIG.autoExitMs : state.expiresAt
     return { state: { ...state, failures: log, mini, expiresAt, reason: crossed ? 'failures' : state.reason } }
   }
   const recent = recentFailures(failures, at)
-  if (recent.length >= INCIDENT_CONFIG.failureThreshold) {
+  if (failureRuleHolds(recent, at)) {
     return begin({ ...state, failures: recent }, 'failures', at, false)
   }
   return { state: { ...state, failures: recent } }
@@ -443,9 +458,10 @@ export function incidentTransitionLines(t: IncidentTransition, agentsInRoom: { n
   if (t.entered) {
     switch (t.entered) {
       case 'failures': {
-        const n = recentFailures(t.state.failures, t.state.startedAt ?? Date.now()).length
+        const recent = recentFailures(t.state.failures, t.state.startedAt ?? Date.now())
+        const n = distinctFailureSources(recent)
         const last = t.state.failures[t.state.failures.length - 1]
-        lines.push(`🔴 ${n} tool failures in 5 min — INCIDENT MODE ON. Prod is down. Everyone to the war room.${last?.label ? ` Latest: ${clip(last.label, 120)}.` : ''}`)
+        lines.push(`🔴 Failures in ${n} sessions within ${INCIDENT_CONFIG.failureWindowMs / 60_000} min: INCIDENT MODE ON. Prod is down. Everyone to the war room.${last?.label ? ` Latest: ${clip(last.label, 120)}.` : ''}`)
         break
       }
       case 'deploy-fail': {
