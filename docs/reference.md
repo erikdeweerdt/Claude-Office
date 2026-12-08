@@ -381,12 +381,12 @@ Everything you hear is made in code with Web Audio (`src/sounds.ts`); there are 
 | Needs you | A session starts waiting on a person (a permission, a question, an MCP elicitation), or a permission card appears | E5 → A5, rising | 8 s — the card and the session's hand for one wait make one chime |
 | Prompt | A prompt reaches a session (the boss shouts it) | G4 → D5, a quick soft pop | 3 s |
 | Your turn | A session's turn ends and it goes idle: Claude has replied and waits for you (not while background work is still out) | A5 → E5, falling | 6 s — sessions finishing together make one |
-| Incident | Incident mode opens from real failures (three red runs in five minutes, a failed deploy) or `/incident` | E4 → C4 → A3, once | 60 s |
+| Incident | Incident mode opens from real failures (failures in three sessions within two minutes, a failed deploy) or `/incident` | E4 → C4 → A3, once | 60 s |
 | Error | A session hits an API error | A3 → F3 | 15 s |
 | Celebration | A deploy lands, or an agent finishes its task | C5 E5 G5 C6 arpeggio | 20 s — a burst of finishing subagents is one cheer |
 | Bell | You click the bell and the boss rings it | two soft metallic strikes, C6 then A5 | (the bell's own 20 s cooldown) |
 
-Silent on purpose: arrivals and departures, the typing bleeps, coffee and water breaks, pushes to main, a single red build or test run (repeated ones open an incident), the end of an incident, the random office events and the mini-incidents they start, and an incident restored by a reload or forced by `?variant=incident`. Each of these still shows in the room and the chat.
+Silent on purpose: arrivals and departures, the typing bleeps, coffee and water breaks, pushes to main, a red build or test run (failures in three sessions at once open an incident), the end of an incident, the random office events and the mini-incidents they start, and an incident restored by a reload or forced by `?variant=incident`. Each of these still shows in the room and the chat.
 
 ## End-of-day recap
 
@@ -399,18 +399,18 @@ The office persists one small row per day in `chat.db` (`daily_stats`, `server/r
 | `tasks_completed` | distinct task-board tasks completed (session + task id) |
 | `deploys` · `pushes` | `deploy_success` · `push_done` signals |
 | `builds_failed` · `tests_failed` | `build_failed` · `test_failed` signals, not counting a run stopped with Esc |
-| `incidents` | a `/incident` or a failed deploy while no incident is open; one closes on `/all-clear`, a successful deploy or 10 min without another failed deploy, build or test. The page's own triggers (3 failed tool calls in 5 min, the random events) are decided in the browser and not counted |
+| `incidents` | a `/incident` or a failed deploy while no incident is open; one closes on `/all-clear`, a successful deploy or 10 min without another failed deploy, build or test. The page's own triggers (failures in 3 sessions within 2 min, the random events) are decided in the browser and not counted |
 | `cost_usd` | per session reported by the status line: its highest cumulative cost that day minus what it had cost by the previous day it was seen, summed — so a session running past midnight books only its after-midnight spend on the new day |
 
 `GET /recap?date=YYYY-MM-DD` (default today) returns those counts in camelCase plus `today`; numbers only, so it is open like the other read-only GETs. Two helper tables (`daily_seen`, `daily_session_cost`) hold the session and agent ids used to count each thing once and are pruned after 7 days. `/recap` in the chat posts the day as one office-manager line, and **today** at the right of the status strip shows the numbers.
 
 ## Incident mode — "Prod Is Down"
 
-The office declares an incident **by itself** when real failures happen: a deploy that fails (a `deploy_fail` [signal](#connect-claude-code) — `vercel deploy`, `fly deploy`, `kubectl apply`, ... exiting non-zero) switches it on at once, and three failed tool calls (`PostToolUseFailure`) inside five minutes do too — a failed build or test run counts as one under its own name (*tests failed in api: 3 failing*), never twice. A `deploy-fail` or `who-broke-build` random event starts a 90 s mini-incident instead, and `/incident` in the chat declares one by hand (relayed to every open office).
+The office declares an incident **by itself** when real failures happen: a deploy that fails (a `deploy_fail` [signal](#connect-claude-code): `vercel deploy`, `fly deploy`, `kubectl apply`, ... exiting non-zero) switches it on at once, and failed tool calls (`PostToolUseFailure`) from three different sessions within two minutes do too; a session's subagents count as that session, so one agent retrying never opens one. A failed build or test run counts as one failure under its own name (*tests failed in api: 3 failing*), never twice. A `deploy-fail` or `who-broke-build` random event starts a 90 s mini-incident instead, and `/incident` in the chat declares one by hand (relayed to every open office).
 
 While it is on, the room is forced to night and tinted red, a beacon flashes over the door, the wall TV shows the rollback status page, the "days since last incident" sign flips to 0, agents whose last tool call failed carry a build-failed bubble, the chat header shows a live incident timer, and the spawn / working / done / boss lines come from an incident pool.
 
-It ends with `/all-clear`, ten minutes without a new failure, a deploy that goes out (`deploy_success`), the last red build or test run going green again (`build_ok` / `test_ok`), or a `deploy-success` random event during a mini-incident, and posts a one-line postmortem (duration, failures by tool, who was involved, and the root cause — the last named failure, such as *deploy of api failed: Error: 503*, else the last failing tool). A green run while no incident is on clears the five-minute failure window instead. The sign then counts the days from `localStorage['agent-office-last-incident']`. `?variant=incident` pins it on with auto-exit off, for screenshots. Incident mode is a *variant*, so it stacks with the Dunder Mifflin skin.
+It ends with `/all-clear`, ten minutes after it opened or after the last failure that met the rule again, a deploy that goes out (`deploy_success`), the last red build or test run going green again (`build_ok` / `test_ok`), or a `deploy-success` random event during a mini-incident, and posts a one-line postmortem (duration, failures by tool, who was involved, and the root cause: the last named failure, such as *deploy of api failed: Error: 503*, else the last failing tool). A green run while no incident is on clears the failure window instead. The sign then counts the days from `localStorage['agent-office-last-incident']`. `?variant=incident` pins it on with auto-exit off, for screenshots. Incident mode is a *variant*, so it stacks with the Dunder Mifflin skin.
 
 The dedicated incident art (beacon frames, pizza tower, incident board, per-role props) is a follow-up: `src/incidentAssets.ts` lists the slots and today's fallbacks, and `public/sprites/incident/README.md` lists the files to draw. The office picks them up with no code change.
 

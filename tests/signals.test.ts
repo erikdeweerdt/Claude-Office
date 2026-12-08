@@ -319,7 +319,7 @@ describe('office: what a signal shows', () => {
     const red = apply(office(), [sig('test_start'), sig('test_failed', { detail: '3 failing', error: 'FAIL tests/a.test.ts' })])
     expect(claude(red.state).scene?.kind).toBe('red')
     expect(lines(red.effects)).toEqual([{ text: '❌ tests failed in api — 3 failing', isSystem: true }])
-    expect(sounds(red.effects)).toEqual([])  // a red run is routine; repeated ones open an incident, which has the cue
+    expect(sounds(red.effects)).toEqual([])  // a red run is routine; failures in three sessions open an incident, which has the cue
     const green = apply(red.state, [sig('test_ok')])
     expect(lines(green.effects)).toEqual([{ text: '✅ tests green again in api', isSystem: true }])
     expect(lines(apply(green.state, [sig('test_ok')]).effects)).toEqual([])

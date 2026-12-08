@@ -995,8 +995,8 @@ function reduceSignal(state: OfficeState, action: SignalEvent, env: OfficeEnv): 
     scene('red', SCENE_MS.red)
     const redRuns = Object.fromEntries(Object.entries({ ...cur.redRuns, [key]: env.now }).slice(-MAX_RED_RUNS))
     cur = { ...cur, redRuns }
-    // Why no sound: a red run is routine mid-task; three in five minutes open
-    // an incident, and that has its cue (src/sounds.ts)
+    // Why no sound: a red run is routine mid-task; red runs in three sessions
+    // within two minutes open an incident, and that has its cue (src/sounds.ts)
     // Why two keys per family: "tests" is plural and "build" is not, which other languages agree with
     const failed = family === 'test'
       ? (where ? t('ui.office.testsFailedIn', { where }) : t('ui.office.testsFailed'))
