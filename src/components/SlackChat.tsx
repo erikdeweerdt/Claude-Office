@@ -3,15 +3,15 @@ import { useSeasonArt } from '../season'
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import { ROLE_TO_CHAR } from '../config'
 import { getSpritePath, useTheme, toggleTheme, getTheme, themedDisplayName } from '../theme'
+import { castKey } from '../sessionLooks'
 import IncidentBadge from './IncidentBadge'
 import { officeHttpBase } from '../serverUrl'
 import { useServerSettings, setAnswerPermissions, setAiPaused, setNotifyPermissions } from '../serverSettings'
 import { t, useT } from '../i18n'
 
-export function getAvatarSrc(role: string, agentId?: string): string {
-  const charBase = ROLE_TO_CHAR[role] ?? 'employee-3'
-  // Why: avatars in chat use agent.id when available so Office casting stays consistent
-  return getSpritePath(agentId ?? `role-${role}`, role, charBase, 'front-right')
+export function getAvatarSrc(role: string, look?: string): string {
+  // Why: a session's chat avatar uses the same look and cast key as its character
+  return getSpritePath(`role-${role}`, castKey(role, look), look ?? ROLE_TO_CHAR[role] ?? 'employee-3', 'front-right')
 }
 
 // Proactive message detection: agent announcements about starting/completing work

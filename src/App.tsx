@@ -35,6 +35,7 @@ import {
 } from './officeReducer'
 import { BOSS_ROLE } from './config'
 import { officeHttpBase, officeWsUrl, sameOriginWsUrl } from './serverUrl'
+import { castKey, loadSessionLooks, saveSessionLooks } from './sessionLooks'
 import { isPhoneFullPage, pagePhoneSecret, pageViewerKey } from './pageAuth'
 import { canQueuePrompts, chatPostHeaders } from './officeAuth'
 import { mayCarryOfficeToken } from './viewerKey'
@@ -330,12 +331,13 @@ const App: React.FC = () => {
   // Live: the boss alone until the server names a session — each terminal
   // then gets its own Claude (officeReducer ensureClaude). ?sim / ?video have
   // no sessions, so the decorative Claude keeps its desk there.
-  if (officeRef.current === null) officeRef.current = initialOfficeState(isSimMode ? [createBoss(), createClaude()] : [createBoss()], Date.now())
+  if (officeRef.current === null) officeRef.current = initialOfficeState(isSimMode ? [createBoss(), createClaude()] : [createBoss()], Date.now(), loadSessionLooks())
   const [agents, setAgents] = useState<Agent[]>(() => officeRef.current!.agents)
   // Always officeRef.current.agents — for callbacks that only need the roster
   const agentsRef = useRef<Agent[]>(officeRef.current.agents)
 
   const commit = useCallback((next: OfficeState) => {
+    if (next.looks !== officeRef.current?.looks) saveSessionLooks(next.looks)
     officeRef.current = next
     agentsRef.current = next.agents
     setAgents(next.agents)
@@ -573,6 +575,7 @@ const App: React.FC = () => {
     isSystem = false,
     id?: number,
     tag?: 'prompt' | 'reply',
+    look?: string,
   ) => {
     setMessages(prev => [...prev.slice(-50), {
       id: id ?? makeMsgId(),
@@ -587,8 +590,8 @@ const App: React.FC = () => {
       reactions: undefined,
       // Why: resolved now, so the transcript keeps the name and face a line was
       // posted under even if the Office cast is re-dealt later (C47)
-      displayName: isSystem ? undefined : themedDisplayName(role, sender),
-      avatarSrc: isSystem ? undefined : getAvatarSrc(role),
+      displayName: isSystem ? undefined : themedDisplayName(castKey(role, look), sender),
+      avatarSrc: isSystem ? undefined : getAvatarSrc(role, look),
     }])
   }, [])
 
@@ -606,7 +609,7 @@ const App: React.FC = () => {
           // Show typing indicator 500ms before the message appears — on the
           // character the effect names (a session's Claude), else the role's first
           const agentId = fx.agentId ?? agentsRef.current.find(a => a.role === fx.role)?.id
-          if (!agentId) { addMsg(fx.sender, fx.role, fx.color, fx.text, false, fx.id, fx.tag); break }
+          if (!agentId) { addMsg(fx.sender, fx.role, fx.color, fx.text, false, fx.id, fx.tag, fx.look); break }
           setTypingAgents(prev => new Set(prev).add(agentId))
           schedule(() => {
             setTypingAgents(prev => {
@@ -614,7 +617,7 @@ const App: React.FC = () => {
               next.delete(agentId)
               return next
             })
-            addMsg(fx.sender, fx.role, fx.color, fx.text, false, fx.id, fx.tag)
+            addMsg(fx.sender, fx.role, fx.color, fx.text, false, fx.id, fx.tag, fx.look)
           }, 500)
           break
         }
@@ -1684,7 +1687,7 @@ const App: React.FC = () => {
           {(() => {
             const angela = getAngelaCat()
             if (!angela) return null
-            const host = agents.find(a => a.role === angela.role)
+            const host = agents.find(a => castKey(a.role, a.look) === angela.role)
             // Why: the cat follows its host out of the room, so it is only here while the host is
             if (!host || roomOf(host) !== viewRoom) return null
             return (

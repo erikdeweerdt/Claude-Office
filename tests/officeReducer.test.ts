@@ -44,6 +44,7 @@ import { getInteraction } from '../src/interactions'
 import { readFileSync } from 'node:fs'
 import { BOSS_NAME } from '../src/config'
 import { AGENT_CONFIGS, type Agent, type ServerHealth } from '../src/types'
+import { SESSION_LOOKS } from '../src/sessionLooks'
 
 // ---------------------------------------------------------------------------
 // Harness
@@ -696,7 +697,7 @@ describe('one Claude per session', () => {
     expect(c.state).toBe('new-hire')
     expect(c.mainState).toBeUndefined()
     expect(sfx(effects)).toEqual([])
-    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', role: 'assistant', text: '🤖 clocked in · office', agentId: mainId('s1') })])
+    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', role: 'assistant', text: '🤖 clocked in · office', agentId: mainId('s1'), look: 'Claude-1' })])
 
     // It walks in and sits down idle (nothing heard from its main thread yet), not typing
     const { state: settled } = settle(state)
@@ -883,7 +884,7 @@ describe('sessions without hooks (the registry roster)', () => {
     expect(c.name).toBe(AGENT_CONFIGS['assistant'].title)
     expect(c.sessionId).toBe('r1')
     expect(c.assignedSpotId).toBe(CLAUDE_HOME_SPOT)
-    expect(msgs(flipped.effects)).toEqual([expect.objectContaining({ role: 'assistant', text: '🤖 clocked in · office', agentId: mainId('r1') })])
+    expect(msgs(flipped.effects)).toEqual([expect.objectContaining({ role: 'assistant', text: '🤖 clocked in · office', agentId: mainId('r1'), look: 'Claude-1' })])
   })
 
   it('the snapshot seats a Claude only for hooked sessions, and walks out the Claude of one it now lists as unhooked', () => {
@@ -931,7 +932,7 @@ describe("main-thread activity lands on the session's Claude", () => {
     expect(c.statusText).toBe('editing src/a.ts')
     expect(agent(state, 'w1')).toBe(w1Before)
     expect(agent(state, 'w2')!.statusText).not.toBe('editing src/a.ts')
-    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', role: 'assistant', text: '⚡ editing src/a.ts', agentId: mainId('s1') })])
+    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', role: 'assistant', text: '⚡ editing src/a.ts', agentId: mainId('s1'), look: 'Claude-1' })])
 
     const failed = reduceOffice(state, { type: 'agent_working', ...S1, status: 'running: npm test', failed: true }, env())
     expect(claudeOf(failed.state, 's1')!.lastFailed).toBe(true)
@@ -1135,7 +1136,7 @@ describe('session_prompt: the boss shouts the prompt across the office, Claude t
     expect(c.mainState).toBe('working')
     expect(c.statusText).toBe('📬 w1 reported back')
     expect(c.callout).toBeUndefined()
-    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', text: '📬 w1 reported back' })])
+    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', text: '📬 w1 reported back', look: 'Claude-1' })])
     expect(sfx(effects)).toEqual([])
   })
 
@@ -1167,7 +1168,7 @@ describe('session_turn_end: the reply, then idle or waiting', () => {
     expect(c.statusText).toBe('turn over — idle')
     expect(c.waitingOn).toBeUndefined()
     expect(state.meta[mainId('s1')].idleSince).toBe(T0 + 5000)     // sleeping.png after 30 s (getEffect)
-    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', text: 'All 289 tests pass.', tag: 'reply', agentId: mainId('s1') })])
+    expect(msgs(effects)).toEqual([expect.objectContaining({ sender: 'Claude', text: 'All 289 tests pass.', tag: 'reply', agentId: mainId('s1'), look: 'Claude-1' })])
     expect(sfx(effects)).toEqual(['reply'])                        // your turn: a soft two-note cue
 
     // The next prompt wakes it: the timer is cleared
@@ -1525,5 +1526,93 @@ describe("the boss's errands to the furniture", () => {
     expect(errand).toContain('pathQueue: path,')
     expect(errand).toContain("if (verdict === 'late') { walkBackToDesk(); return }")
     expect(errand).not.toMatch(/clearInterval\(checkArrival\), \d+\)/)
+  })
+})
+
+describe('a look per session', () => {
+  it('deals least-worn looks in order and gives the clock-in message the same look', () => {
+    let state = liveOffice()
+    const ids = ['s1', 's2', 's3']
+    const effects: OfficeEffect[][] = []
+    for (const sessionId of ids) {
+      const result = reduceOffice(state, { type: 'session_started', sessionId }, env())
+      state = result.state
+      effects.push(result.effects)
+    }
+    expect(ids.map(id => claudeOf(state, id)!.look)).toEqual(['Claude-1', 'dev-2', 'Frontend-dev-1'])
+    expect(state.looks).toEqual({ s1: 'Claude-1', s2: 'dev-2', s3: 'Frontend-dev-1' })
+    expect(msgs(effects[1])[0].look).toBe('dev-2')
+  })
+
+  it('counts a seated worker when dealing the next session look', () => {
+    const worker = settle(reduceOffice(liveOffice(), spawn('fullstack', 'fullstack-developer'), env()).state).state
+    const first = reduceOffice(worker, { type: 'session_started', ...S1 }, env()).state
+    const second = reduceOffice(first, { type: 'session_started', ...S2 }, env()).state
+    expect(claudeOf(first, 's1')!.look).toBe('Claude-1')
+    expect(claudeOf(second, 's2')!.look).toBe('Frontend-dev-1')
+  })
+
+  it('frees a look only after the session character leaves the office', () => {
+    let state = dispatchAll(liveOffice(), [
+      { type: 'session_started', ...S1 },
+      { type: 'session_started', ...S2 },
+    ]).state
+    state = settle(state).state
+    const ended = reduceOffice(state, { type: 'session_ended', sessionId: 's1' }, env())
+    const leaving = reduceOffice(ended.state, { type: 'session_claude_leave', sessionId: 's1', endedAt: T0 }, env({ now: T0 + SESSION_CLAUDE_GRACE_MS })).state
+    expect(leaving.looks.s1).toBe('Claude-1')
+    const gone = settle(leaving).state
+    expect(gone.looks).toEqual({ s2: 'dev-2' })
+    const next = reduceOffice(gone, { type: 'session_started', sessionId: 's3' }, env()).state
+    expect(claudeOf(next, 's3')!.look).toBe('Claude-1')
+  })
+
+  it('cycles to the first look after each cast member has been used once', () => {
+    let state = liveOffice()
+    for (let i = 0; i < 10; i++) {
+      state = reduceOffice(state, { type: 'session_started', sessionId: `s${i + 1}` }, env()).state
+    }
+    expect(Array.from({ length: 9 }, (_, i) => claudeOf(state, `s${i + 1}`)!.look)).toEqual(SESSION_LOOKS)
+    expect(claudeOf(state, 's10')!.look).toBe('Claude-1')
+  })
+
+  it('restores remembered looks for listed sessions and drops sessions no longer listed', () => {
+    const boss = seated(BOSS_ID, 'boss', 'spot-1')
+    const state = reduceOffice(initialOfficeState([boss], T0, { s2: 'security-audit-1', gone: 'dev-1' }), {
+      type: 'snapshot',
+      activeAgents: [],
+      sessions: [
+        { id: 's1', project: 'office', state: 'active', hooked: true, main: { state: 'working' } },
+        { id: 's2', project: 'api', state: 'active', hooked: true, main: { state: 'working' } },
+      ],
+    }, env()).state
+    expect(claudeOf(state, 's1')!.look).toBe('Claude-1')
+    expect(claudeOf(state, 's2')!.look).toBe('security-audit-1')
+    expect(state.looks).toEqual({ s1: 'Claude-1', s2: 'security-audit-1' })
+  })
+
+  it('does not let two sessions claim the same remembered look', () => {
+    const boss = seated(BOSS_ID, 'boss', 'spot-1')
+    const state = reduceOffice(initialOfficeState([boss], T0, { s1: 'dev-2', s2: 'dev-2' }), {
+      type: 'snapshot',
+      activeAgents: [],
+      sessions: [
+        { id: 's1', project: 'office', state: 'active', hooked: true },
+        { id: 's2', project: 'api', state: 'active', hooked: true },
+      ],
+    }, env()).state
+    expect(claudeOf(state, 's1')!.look).toBe('dev-2')
+    expect(claudeOf(state, 's2')!.look).toBe('Claude-1')
+  })
+
+  it('keeps a session look when its character is resumed during the walk out', () => {
+    let state = settle(reduceOffice(liveOffice(), { type: 'session_started', ...S1 }, env()).state).state
+    state = reduceOffice(state, { type: 'session_ended', sessionId: 's1' }, env()).state
+    state = reduceOffice(state, { type: 'session_claude_leave', sessionId: 's1', endedAt: T0 }, env({ now: T0 + SESSION_CLAUDE_GRACE_MS })).state
+    expect(claudeOf(state, 's1')!.state).toBe('completed')
+    expect(claudeOf(state, 's1')!.targetPosition).toEqual(DOOR_TARGET)
+    const resumed = reduceOffice(state, { type: 'session_started', ...S1, source: 'resume' }, env({ now: T0 + SESSION_CLAUDE_GRACE_MS + 1 })).state
+    expect(claudeOf(resumed, 's1')!.look).toBe('Claude-1')
+    expect(resumed.looks.s1).toBe('Claude-1')
   })
 })
