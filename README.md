@@ -145,7 +145,7 @@ Toggle it off any time with `/the-office` again — state persists in `localStor
 - Agents appear as pixel art characters that walk into the office through the door
 - Each agent type gets a unique character sprite and desk assignment
 - Agents show typing bubbles, take coffee/water breaks, and leave when done
-- One pill per Claude Code session, each with its own Claude at a desk
+- One pill per Claude Code session, each with its own character at a desk: Claude for the first session, a different cast member for each one after it
 - Boss character (you) with an energy drink, Claude with coffee
 - Random office events: pizza deliveries, fire drills, power flickers, printer jams
 - In your language: English, Español, Português (Brasil), Français, Deutsch, Italiano, 日本語, 한국어, 简体中文, 繁體中文, Bahasa Indonesia, Русский and Türkçe (Settings › Language). Every language but English is a draft, marked *work in progress*: fixes welcome, see [CONTRIBUTING › Add or fix a language](CONTRIBUTING.md#add-or-fix-a-language)

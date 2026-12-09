@@ -55,6 +55,7 @@ import {
   completionStats, summarise, projectFromCwd, countRunningTasks,
   shortSessionTitle,
 } from './mainState'
+import { dealLook } from './sessionLooks'
 import {
   createAgent,
   stepToward,
@@ -211,6 +212,8 @@ export interface OfficeState {
   recentChatKeys: string[]
   /** Sessions whose session_ended arrived, with when: their Claude leaves after the grace unless a resume clears it */
   endedSessions: Record<string, number>
+  /** The look each session's character wears (src/sessionLooks.ts), by session id: those in the office, and on a fresh page the ones remembered from the last load (App.tsx) until the first snapshot with a session list drops the sessions without a character */
+  looks: Record<string, string>
   /** Bumped per shouted prompt (the bell on the wall rings on each), so a stale shout_over cannot clear a newer shout */
   shoutSeq: number
   /** Connection + the server's health report (the status strip) */
@@ -268,8 +271,8 @@ export type OfficeAction =
 export type SfxName = 'celebration' | 'error' | 'needsYou' | 'prompt' | 'reply'
 
 export type OfficeEffect =
-  /** `agentId` names the character that shows the typing bubble before the line; `tag` marks a prompt / reply row */
-  | { kind: 'msg'; sender: string; role: string; color: string; text: string; isSystem?: boolean; id?: number; agentId?: string; tag?: 'prompt' | 'reply' }
+  /** `agentId` names the character that shows the typing bubble before the line; `tag` marks a prompt / reply row; `look` is a session character's look, so the line shows the same face */
+  | { kind: 'msg'; sender: string; role: string; color: string; text: string; isSystem?: boolean; id?: number; agentId?: string; tag?: 'prompt' | 'reply'; look?: string }
   | { kind: 'sfx'; sfx: SfxName }
   /** Window / title-bar prefix: '✋ ' while any session needs a person, '' once none does */
   | { kind: 'title'; prefix: string }
@@ -415,10 +418,10 @@ function bossReply(agentName: string, random: () => number): string {
 // ---------------------------------------------------------------------------
 
 /** The office with its permanent staff (the boss, and under ?sim the decorative Claude) already seated */
-export function initialOfficeState(agents: Agent[], now: number): OfficeState {
+export function initialOfficeState(agents: Agent[], now: number, looks: Record<string, string> = {}): OfficeState {
   const meta: Record<string, AgentMeta> = {}
   for (const a of agents) meta[a.id] = newMeta(now, true)
-  return { agents, lobby: [], pendingStatus: {}, meta, recentChatKeys: [], endedSessions: {}, shoutSeq: 0, health: initialHealth(now), redRuns: {} }
+  return { agents, lobby: [], pendingStatus: {}, meta, recentChatKeys: [], endedSessions: {}, looks, shoutSeq: 0, health: initialHealth(now), redRuns: {} }
 }
 
 // ---------------------------------------------------------------------------
@@ -494,6 +497,7 @@ interface SpawnFields {
   sessionId?: string
   project?: string
   title?: string
+  look?: string
   /** Sit here when it is free (a session's Claude prefers the desk by the boss) */
   preferredSpotId?: string
   statusText?: string
@@ -523,6 +527,7 @@ function spawnAgent(state: OfficeState, raw: SpawnFields, env: OfficeEnv, announ
     sessionId: raw.sessionId,
     project: raw.project,
     ...(raw.title ? { title: raw.title } : {}),
+    ...(raw.look ? { look: raw.look } : {}),
     unread: raw.unread || undefined,
     ...(raw.model ? { model: raw.model } : {}),
   }
@@ -746,14 +751,14 @@ function mainCount(state: OfficeState): number {
   return state.agents.filter(a => isMainAgent(a) && a.state !== 'completed').length
 }
 
-/** A chat line from a session's Claude; "Claude · <project>" once several terminals are open */
+/** A chat line from a session's Claude; "Claude · <project>" once several terminals are open. It carries the character's look, so the line shows the same face */
 function claudeMsg(state: OfficeState, claude: Agent, text: string, tag?: 'prompt' | 'reply'): OfficeEffect {
   const cfg = cfgFor(CLAUDE_ROLE)
   // Why the session's own name: another AI tool's character (codex:…) speaks as that tool
   const name = clientLabel(claude.sessionId) ?? cfg.title
   const shortLabel = claude.title ? shortSessionTitle(claude.title) : claude.project
   const sender = mainCount(state) > 1 && shortLabel ? `${name} · ${shortLabel}` : name
-  return { kind: 'msg', sender, role: CLAUDE_ROLE, color: cfg.color, text, agentId: claude.id, ...(tag ? { tag } : {}) }
+  return { kind: 'msg', sender, role: CLAUDE_ROLE, color: cfg.color, text, agentId: claude.id, ...(tag ? { tag } : {}), ...(claude.look ? { look: claude.look } : {}) }
 }
 
 interface MainPatch {
@@ -864,7 +869,9 @@ function updateMainTitle(state: OfficeState, sessionId: string, title: string | 
  * and posts its own clock-in line (the server posts none for a main thread).
  * A session that has ended gets no new Claude; a resume (session_started)
  * clears that first. One caught on its way out by a resume comes back in
- * through the door.
+ * through the door. It wears a look of its own (src/sessionLooks.ts dealLook),
+ * kept in `looks` until it has left the office, so a resume or a reload brings
+ * back the same one.
  */
 function ensureClaude(state: OfficeState, sessionId: string, info: SessionFields, env: OfficeEnv): OfficeResult & { created: boolean } {
   const id = mainId(sessionId)
@@ -886,6 +893,7 @@ function ensureClaude(state: OfficeState, sessionId: string, info: SessionFields
     }
   }
   const project = info.project ?? projectFromCwd(info.cwd)
+  const look = dealLook(cur.agents, cur.looks[sessionId])
   const cfg = cfgFor(CLAUDE_ROLE)
   // Why: another AI tool's session (codex:…) gets that tool's name, not Claude's
   const tool = clientLabel(sessionId)
@@ -893,10 +901,11 @@ function ensureClaude(state: OfficeState, sessionId: string, info: SessionFields
     id, name: tool ?? cfg.title, role: CLAUDE_ROLE,
     task: mainTask(sessionId, info.title, project),
     statusText: t('ui.office.clockedIn'),
-    sessionId, project, title: info.title, model: info.model,
+    sessionId, project, title: info.title, model: info.model, look,
     preferredSpotId: CLAUDE_HOME_SPOT,
   }, env, false)
   let next = r.state
+  if (next.looks[sessionId] !== look) next = { ...next, looks: { ...next.looks, [sessionId]: look } }
   if (info.main) next = applyMain(next, id, fromServerMain(info.main), env)
   const claude = next.agents.find(a => a.id === id)!
   const label = info.title ?? project
@@ -1263,6 +1272,9 @@ function reduceEvent(state: OfficeState, action: OfficeAction, env: OfficeEnv): 
             } : a)) }
           }
         }
+        const seatedSessions = new Set(cur.agents.filter(a => isMainAgent(a) && a.sessionId).map(a => a.sessionId!))
+        const keptLooks = Object.entries(cur.looks).filter(([sessionId]) => seatedSessions.has(sessionId))
+        if (keptLooks.length !== Object.keys(cur.looks).length) cur = { ...cur, looks: Object.fromEntries(keptLooks) }
       }
 
       // 4. Agents the server has that we do not: they walk in. After the
@@ -1895,11 +1907,13 @@ export function stepOffice(state: OfficeState, dt: number, env: OfficeEnv): Step
     else kept.push(a)
   }
   let lobby = state.lobby
+  let looks = state.looks
   for (const a of removed) {
     changed = true
     meta = without(meta, a.id)
     pendingStatus = without(pendingStatus, a.id)
     lobby = lobby.filter(id => id !== a.id)
+    if (isMainAgent(a) && a.sessionId && a.sessionId in looks) looks = without(looks, a.sessionId)
     if (a.role !== BOSS_ROLE && a.role !== CLAUDE_ROLE && !kept.some(o => o.role === a.role)) {
       effects.push({ kind: 'releaseRole', role: a.role })
     }
@@ -1936,7 +1950,7 @@ export function stepOffice(state: OfficeState, dt: number, env: OfficeEnv): Step
   if (planned.changed) changed = true
 
   if (!changed) return { state, effects, changed: false }
-  return { state: { ...state, agents: planned.agents, lobby, pendingStatus, meta: planned.meta }, effects, changed: true }
+  return { state: { ...state, agents: planned.agents, lobby, pendingStatus, meta: planned.meta, looks }, effects, changed: true }
 }
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import EffectBubble from './EffectBubble'
 import { getEffect } from '../agentManager'
 import { ROLE_TO_CHAR, BOSS_ROLE } from '../config'
 import { getSpritePath, useTheme } from '../theme'
+import { castKey, spriteOf } from '../sessionLooks'
 import { useVariant } from '../incident'
 import { incidentPropFor } from '../incidentAssets'
 import { useWalkFrames, walkFrame } from '../walk'
@@ -52,10 +53,6 @@ function getDirectionFromDelta(dx: number, dy: number): SpriteDirection {
   if (dy < 0 && dx < 0)   return 'front-right'  // up-left
   if (dy >= 0 && dx >= 0)  return 'rear-left'    // down-right
   return 'front-left'                             // down-left
-}
-
-function getCharBase(role: string): string {
-  return ROLE_TO_CHAR[role] ?? 'employee-3'
 }
 
 function getAnimState(state: AgentState): string {
@@ -179,11 +176,12 @@ const Character: React.FC<CharacterProps> = ({ agent, idleDurationMs = 0, zIndex
   }, [agent.state])
 
   const animState = getAnimState(agent.state)
-  const charBase = getCharBase(agent.role)
+  const charBase = spriteOf(agent)
+  const cast = castKey(agent.role, agent.look)
   const theme = useTheme() // Why: re-render on theme toggle so sprite path updates
   useWalkFrames() // Why: re-render when this sprite's stride frames turn out to exist
   useSeasonArt() // Why: re-render when this sprite's seasonal copy turns out to exist
-  const standingSrc = getSpritePath(agent.id, agent.role, charBase, directionRef.current)
+  const standingSrc = getSpritePath(agent.id, cast, charBase, directionRef.current)
   // While walking, the legs move: a four-frame walk cycle (src/walk.ts)
   const spriteSrc = walkFrame(standingSrc, stepping, now)
   // In December everyone wears a Santa hat, placed on the head measured from
@@ -235,7 +233,7 @@ const Character: React.FC<CharacterProps> = ({ agent, idleDurationMs = 0, zIndex
   else if (mainState === 'compacting') effectSrc = null
   else if (mainState === 'waiting') effectSrc = '/sprites/effects/glass-water.png'
   else if (mainState === 'working' && agent.state === 'working') effectSrc = '/sprites/effects/typing.png'
-  else effectSrc = getEffect(agent.state, idleDurationMs, agent.statusText, agent.id, agent.task, agent.role, agent.lastFailed, agent.effectKind)
+  else effectSrc = getEffect(agent.state, idleDurationMs, agent.statusText, agent.id, agent.task, cast, agent.lastFailed, agent.effectKind)
 
   const fullProjectTag = showProject ? agent.title ?? agent.project : null
   const projectTag = fullProjectTag ? (agent.title ? shortSessionTitle(agent.title) : fullProjectTag) : null

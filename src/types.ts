@@ -46,6 +46,8 @@ export interface Agent {
    */
   effectKind?: EffectKind
   spriteFacing?: 'front-left' | 'front-right' | 'rear-left' | 'rear-right'
+  /** A session's character: the sprite it wears (src/sessionLooks.ts); absent means its role's. */
+  look?: string
   color: string
   emoji: string
   hiredAt: number
