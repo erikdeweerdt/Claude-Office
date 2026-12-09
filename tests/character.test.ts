@@ -16,7 +16,7 @@ describe('Character session label', () => {
       spot: MAIN_ROOM.agentSpots[0],
       hiredAt: 1,
     })
-    const agent = { ...base, sessionId: 'devin:quiet-meadow', project: 'code', title, state: 'idle' as const }
+    const agent = { ...base, sessionId: 'devin:quiet-meadow', project: 'code', title, statusText: undefined, state: 'idle' as const }
     const html = renderToStaticMarkup(React.createElement(Character, { agent, showProject: true }))
 
     expect(html).toContain(`class="char-project">${'N'.repeat(39)}…</div>`)
